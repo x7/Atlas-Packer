@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Packer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='1' width='8' height='8' fill='%231f1e1b'/%3E%3Crect x='10' y='1' width='5' height='8' fill='%23e8590c'/%3E%3Crect x='1' y='10' width='8' height='5' fill='%238a877d'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script>
+    (function () {
+        let view = {};
+        try {
+            view = JSON.parse(localStorage.getItem('atlas-packer:view') || '{}');
+        } catch (error) {
+            view = {};
+        }
+        const dark = view.theme ? view.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+</script>
+</head>
+<body>
+<header class="bar">
+    <span class="title">atlas packer</span>
+    <span class="crumb">/</span>
+    <button class="project-name" id="project-name">Untitled</button>
+    <button class="button" id="open-projects" title="Projects (Ctrl+O)">Projects…</button>
+    <span class="sep"></span>
+    <button class="button" id="add-files">Add images…</button>
+    <button class="button" id="add-folder">Add folder…</button>
+    <button class="button flat" id="clear" disabled>Clear</button>
+    <input type="file" id="file-input" accept="image/*" multiple hidden>
+    <input type="file" id="folder-input" webkitdirectory multiple hidden>
+    <span class="spacer"></span>
+    <span class="stats" id="stats"></span>
+    <span class="sep"></span>
+    <button class="button" id="download-data" disabled>Save data</button>
+    <button class="button" id="download-image" disabled>Save image</button>
+    <button class="button" id="publish" disabled title="Write the atlas into the project's output/ folder (Ctrl+P)">Publish</button>
+    <button class="button dark" id="download-zip" disabled>Export .zip</button>
+    <button class="button flat theme-toggle" id="theme" title="Dark / light mode (T)">◐</button>
+</header>
+
+<main class="layout">
+    <aside class="panel sprites">
+        <div class="list-tools">
+            <input class="search" id="search" placeholder="Filter sprites" spellcheck="false">
+            <span class="count" id="sprite-count"></span>
+        </div>
+        <div class="list-head"><span></span><span>Name</span><span>Size</span><span></span></div>
+        <div class="sprite-list" id="sprite-list"></div>
+    </aside>
+
+    <section class="stage">
+        <div class="stage-bar">
+            <div class="tabs" id="page-tabs"></div>
+            <span class="spacer"></span>
+            <div class="tools">
+                <div class="seg" id="background">
+                    <button data-bg="checker" title="Checkerboard"><span class="swatch" style="background: conic-gradient(#ccc 25%, #fff 0 50%, #ccc 0 75%, #fff 0) 0 0 / 5px 5px"></span></button>
+                    <button data-bg="dark" title="Black"><span class="swatch" style="background: #111"></span></button>
+                    <button data-bg="light" title="White"><span class="swatch" style="background: #fff"></span></button>
+                </div>
+                <label class="check"><input type="checkbox" id="outlines" checked> Outlines</label>
+                <div class="seg">
+                    <button id="zoom-out" title="Zoom out (-)">−</button>
+                    <button id="zoom-fit" title="Fit (0)">Fit</button>
+                    <button id="zoom-in" title="Zoom in (+)">+</button>
+                </div>
+                <span id="zoom-label">100%</span>
+            </div>
+        </div>
+        <div class="viewport" id="viewport">
+            <div class="canvas-wrap" id="canvas-wrap"><canvas id="page-canvas"></canvas><div class="hover-box" id="hover-box" hidden></div></div>
+            <div class="drop-hint" id="drop-hint">
+                <div class="drop-card">
+                    <h2>No sprites loaded</h2>
+                    <p>Drag PNGs or a whole folder anywhere on this window. Folder names become part of the frame names, e.g. hero/run_01.</p>
+                    <div class="row">
+                        <button class="button dark" data-click="add-files">Add images…</button>
+                        <button class="button" data-click="add-folder">Add folder…</button>
+                    </div>
+                    <div class="recent-box" id="recent" hidden>
+                        <h3>Recent projects</h3>
+                        <div id="recent-list"></div>
+                    </div>
+                    <p class="keys"><kbd>+</kbd> <kbd>−</kbd> zoom · <kbd>0</kbd> fit · <kbd>Del</kbd> remove sprite · <kbd>T</kbd> theme · <kbd>Ctrl+O</kbd> projects · <kbd>Ctrl+P</kbd> publish · ctrl+wheel zooms too</p>
+                </div>
+            </div>
+        </div>
+        <footer class="status" id="status"></footer>
+    </section>
+
+    <aside class="panel settings" id="settings"></aside>
+</main>
+
+<dialog class="projects" id="projects">
+    <div class="projects-head">
+        <h2>Projects</h2>
+        <span class="spacer"></span>
+        <button class="button dark" id="projects-new">New project</button>
+        <button class="button flat" id="projects-close" title="Close (Esc)">✕</button>
+    </div>
+    <div class="project-list" id="project-list"></div>
+    <p class="projects-foot">Saved automatically to <code id="projects-folder"></code>. Each project is a folder with its sprites, settings and, after <b>Publish</b>, the atlas in <code>output/</code>.</p>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "atlas-packer",
+  "version": "1.0.0",
+  "description": "Pack sprites into texture atlases for Phaser 3 in the browser. MaxRects packing, trimming, duplicate removal, multi-page output.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js --open"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["texture-atlas", "sprite-sheet", "texture-packer", "phaser", "phaser3", "maxrects"]
+}

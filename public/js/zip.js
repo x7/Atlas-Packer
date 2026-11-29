@@ -1,0 +1,58 @@
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+
+    return c >>> 0;
+});
+
+export function crc32(bytes) {
+    let crc = 0xffffffff;
+    for (const byte of bytes) {
+        crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    }
+
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+function header(size) {
+    const buf = new DataView(new ArrayBuffer(size));
+    let pos = 0;
+    const write = (bytes, value) => {
+        if (bytes === 2) {
+            buf.setUint16(pos, value, true);
+        }
+        if (bytes === 4) {
+            buf.setUint32(pos, value, true);
+        }
+        pos += bytes;
+    };
+
+    return { buf, write };
+}
+
+export function zip(files) {
+    const encoder = new TextEncoder();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    for (const file of files) {
+        const name = encoder.encode(file.name);
+        const crc = crc32(file.data);
+        const local = header(30);
+        [[4, 0x04034b50], [2, 20], [2, 0], [2, 0], [2, 0], [2, 0x21], [4, crc], [4, file.data.length], [4, file.data.length], [2, name.length], [2, 0]]
+            .forEach(([bytes, value]) => local.write(bytes, value));
+        parts.push(local.buf, name, file.data);
+        const entry = header(46);
+        [[4, 0x02014b50], [2, 20], [2, 20], [2, 0], [2, 0], [2, 0], [2, 0x21], [4, crc], [4, file.data.length], [4, file.data.length],
+            [2, name.length], [2, 0], [2, 0], [2, 0], [2, 0], [4, 0], [4, offset]].forEach(([bytes, value]) => entry.write(bytes, value));
+        central.push(entry.buf, name);
+        offset += 30 + name.length + file.data.length;
+    }
+    const centralSize = central.reduce((sum, part) => sum + (part.byteLength ?? part.length), 0);
+    const end = header(22);
+    [[4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, centralSize], [4, offset], [2, 0]].forEach(([bytes, value]) => end.write(bytes, value));
+
+    return new Blob([...parts, ...central, end.buf], { type: 'application/zip' });
+}

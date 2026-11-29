@@ -1,0 +1,91 @@
+# Atlas Packer
+
+A texture packer for Phaser that runs in your browser. You drop in a bunch of sprites and it packs them into texture atlases: one or more big PNGs plus the JSON file Phaser reads to cut them back out.
+
+It has no build step and no dependencies. All the packing happens in the page. The small Node server is only there to serve the page and save your projects to disk.
+
+## What it does
+
+Every sprite gets its empty transparent edges trimmed off. Phaser puts the offsets back when it draws, so everything still lines up in game. Sprites that are pixel for pixel identical only get stored once.
+
+The packing uses the MaxRects algorithm. By default it tries every layout method and sort order and keeps whichever result wastes the least space. If everything doesn't fit on one page it starts another one, and each page shrinks to the smallest size that still fits.
+
+You can also set:
+
+* a max page size, power of two sizes or square pages
+* padding between sprites and a border around the page
+* extrude, which repeats edge pixels outward so tiles don't get seams
+* scale (100%, 75%, 50% or 25%)
+* whether folder names become part of the frame names, like `hero/run_01`
+
+PNG output is lossless. Browsers quietly change the colour of half transparent pixels when you draw on a canvas, so the packer reads the images and writes the PNG itself to keep every pixel exactly as it was. WebP is there too if you want smaller files and don't mind a little loss.
+
+You can export as a Phaser 3 multiatlas, or as TexturePacker style JSON Hash or JSON Array, which a lot of other engines can load too. The settings panel also shows the exact Phaser code to load your atlas. If you have numbered frames like `run_01` and `run_02`, it writes the animation code for you as well.
+
+## Running it
+
+You need Node 18 or newer.
+
+```
+git clone https://github.com/x7/atlas-packer.git
+cd atlas-packer
+npm start
+```
+
+That starts the server on port 8095 and opens it in your browser. If the browser doesn't open by itself, go to http://127.0.0.1:8095/
+
+To use a different port, run `node server.js --port 3000` instead.
+
+## Using it
+
+Drag some images or a whole folder onto the window, or use the Add images and Add folder buttons. The atlas packs straight away and updates live whenever you change a setting.
+
+Hover a sprite on the page to see where it sits, its trimmed size and its offset. Click it to find it in the list on the left. Press Delete to remove the selected sprite. The plus and minus keys zoom, 0 fits the page to the window and T switches between dark and light mode.
+
+When you're happy with it, click Export .zip to download the atlas, or Publish to write it into the project folder.
+
+## Projects
+
+Your work saves by itself as soon as you add a sprite, and the last project opens again next time. Projects live in a `projects` folder inside wherever you started the server, one folder per project:
+
+```
+projects/heroes/
+  project.json    the name, settings and sprite list
+  thumb.png       a small preview for the project list
+  sprites/        copies of your original images
+  output/         the finished atlas, written when you hit Publish
+```
+
+Click the project name at the top to rename it, and the folder gets renamed with it. Ctrl+O opens the project list, Ctrl+S saves right away and Ctrl+P publishes.
+
+If you'd rather keep projects somewhere else, start it with `node server.js --projects /path/to/folder`.
+
+You can also put the `public` folder on any static host like GitHub Pages. Packing and exporting work fine there, you just can't save projects without the server.
+
+## Loading it in Phaser
+
+Put the exported files in your game's `assets` folder, then:
+
+```js
+// in preload
+this.load.multiatlas('atlas', 'assets/atlas.json', 'assets/');
+
+// in create
+this.add.sprite(400, 300, 'atlas', 'hero/run_01');
+```
+
+If you picked JSON Hash or JSON Array instead, use `this.load.atlas('atlas', 'assets/atlas.png', 'assets/atlas.json')`.
+
+## How the code is laid out
+
+`server.js` serves the page and reads and writes the project folders.
+
+Everything else is in `public/js`:
+
+* `app.js` is the page itself: sprite list, preview, settings, projects and downloads
+* `pack.js` does the MaxRects packing
+* `sprites.js` loads, trims and fingerprints sprites
+* `pixels.js` handles the raw pixels, the scaling and the PNG encoder
+* `atlas.js` builds the pages and writes the JSON
+* `projects.js` talks to the server about projects
+* `zip.js` is a tiny zip writer for the download

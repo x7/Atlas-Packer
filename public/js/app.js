@@ -1,0 +1,964 @@
+import { HEURISTICS } from './pack.js';
+import { isImage, loadSprite, prepare, frameName } from './sprites.js';
+import { build, renderPage, dataFiles, imageName, loaderCode, findSequences, FORMATS, IMAGE_TYPES } from './atlas.js';
+import { zip } from './zip.js';
+import { encodePng, toCanvas } from './pixels.js';
+import { listProjects, loadProject, createProject, saveProject, renameProject, deleteProject, putFile, clearOutput, fetchSprite, thumbUrl } from './projects.js';
+
+const SETTINGS_KEY = 'atlas-packer:settings';
+const LAST_KEY = 'atlas-packer:last-project';
+const VIEW_KEY = 'atlas-packer:view';
+const MAX_CANVAS = 16384;
+
+const DEFAULTS = {
+    name: 'atlas', format: 'phaser3', imageType: 'png', prettyJson: false,
+    maxWidth: 2048, maxHeight: 2048, pot: false, square: false,
+    heuristic: 'auto', padding: 2, border: 0, extrude: 0,
+    scale: 1, trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true,
+};
+
+const $ = (selector) => document.querySelector(selector);
+
+function h(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+        if (key.startsWith('on')) {
+            node.addEventListener(key.slice(2), value);
+            continue;
+        }
+        if (value !== false && value !== null && value !== undefined) {
+            node.setAttribute(key, value === true ? '' : value);
+        }
+    }
+    node.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+
+    return node;
+}
+
+const store = {
+    get(key, fallback) {
+        try {
+            return { ...fallback, ...JSON.parse(localStorage.getItem(key) || '{}') };
+        } catch (error) {
+            return { ...fallback };
+        }
+    },
+    set(key, value) {
+        try {
+            localStorage.setItem(key, JSON.stringify(value));
+        } catch (error) {
+        }
+    },
+};
+
+const state = {
+    sprites: [],
+    settings: store.get(SETTINGS_KEY, DEFAULTS),
+    view: store.get(VIEW_KEY, { background: 'checker', outlines: true, closed: [] }),
+    result: null,
+    pageImages: [],
+    page: 0,
+    zoom: 1,
+    fitted: false,
+    selected: null,
+    error: '',
+    project: null,
+    uploaded: new Map(),
+    loading: false,
+};
+
+async function readEntry(entry, prefix = '') {
+    if (entry.isFile) {
+        const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+        return [{ file, path: prefix + file.name }];
+    }
+    const reader = entry.createReader();
+    const all = [];
+    let batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    while (batch.length) {
+        all.push(...batch);
+        batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    }
+    const nested = await Promise.all(all.map((child) => readEntry(child, prefix + entry.name + '/')));
+
+    return nested.flat();
+}
+
+function withoutRoot(path) {
+    const parts = path.split('/');
+
+    return parts.length > 1 ? parts.slice(1).join('/') : path;
+}
+
+async function addFiles(entries) {
+    const images = entries.filter(({ file }) => isImage(file));
+    const skipped = entries.length - images.length;
+    setStatus(`Loading ${images.length} image${images.length === 1 ? '' : 's'}…`);
+    const loaded = await Promise.all(images.map(({ file, path }) => loadSprite(file, path).catch(() => null)));
+    const good = loaded.filter(Boolean);
+    const paths = new Set(good.map((sprite) => sprite.path));
+    state.sprites = [...state.sprites.filter((sprite) => !paths.has(sprite.path)), ...good];
+    state.sprites.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+    state.fitted = false;
+    repack();
+    const broken = loaded.length - good.length;
+    if (skipped || broken) {
+        setStatus(`Added ${good.length}. Skipped ${skipped + broken} file(s) that aren't images or couldn't be read.`);
+    }
+}
+
+function fromInput(input, folder) {
+    const entries = [...input.files].map((file) => ({ file, path: folder ? withoutRoot(file.webkitRelativePath) : file.name }));
+    input.value = '';
+    addFiles(entries);
+}
+
+async function fromDrop(event) {
+    const items = [...event.dataTransfer.items].map((item) => item.webkitGetAsEntry && item.webkitGetAsEntry()).filter(Boolean);
+    if (!items.length) {
+        addFiles([...event.dataTransfer.files].map((file) => ({ file, path: file.name })));
+        return;
+    }
+    const nested = await Promise.all(items.map((entry) => readEntry(entry)));
+    const single = items.length === 1 && items[0].isDirectory;
+    addFiles(nested.flat().map(({ file, path }) => ({ file, path: single ? withoutRoot(path) : path })));
+}
+
+function removeSprite(id) {
+    state.sprites = state.sprites.filter((sprite) => sprite.id !== id);
+    if (state.selected === id) {
+        state.selected = null;
+    }
+    repack();
+}
+
+let packTimer = null;
+
+function repack() {
+    clearTimeout(packTimer);
+    packTimer = setTimeout(runPack, 60);
+}
+
+function runPack() {
+    state.error = '';
+    state.result = null;
+    state.pageImages = [];
+    if (state.sprites.length) {
+        packNow();
+    }
+    state.page = Math.min(state.page, Math.max(0, state.pageImages.length - 1));
+    renderAll();
+    scheduleSave();
+}
+
+function packNow() {
+    const started = performance.now();
+    try {
+        state.result = build(state.sprites, state.settings);
+    } catch (error) {
+        state.error = error.message;
+        return;
+    }
+    state.pageImages = state.result.pages.map((page) => {
+        const image = renderPage(page, state.settings);
+        image.canvas = toCanvas(image);
+
+        return image;
+    });
+    state.result.ms = Math.round(performance.now() - started);
+    if (!state.fitted) {
+        fitZoom();
+        state.fitted = true;
+    }
+}
+
+function nameClashes() {
+    const seen = new Map();
+    for (const sprite of state.sprites) {
+        const name = frameName(sprite.path, state.settings);
+        seen.set(name, (seen.get(name) || 0) + 1);
+    }
+
+    return [...seen].filter(([, count]) => count > 1).map(([name]) => name);
+}
+
+function setStatus(text, isError = false) {
+    $('#status').replaceChildren(h('span', { class: isError ? 'error' : '' }, text));
+}
+
+function formatBytes(pixels) {
+    return pixels >= 1e6 ? (pixels / 1e6).toFixed(1) + ' MP' : Math.round(pixels / 1e3) + ' KP';
+}
+
+function renderStats() {
+    const result = state.result;
+    const ready = Boolean(result && result.pages.length);
+    for (const id of ['#download-zip', '#download-image', '#download-data', '#publish']) {
+        $(id).disabled = !ready;
+    }
+    $('#clear').disabled = !state.sprites.length;
+    if (!ready) {
+        $('#stats').replaceChildren();
+        return;
+    }
+    const stat = result.stats;
+    const page = result.pages[0];
+    $('#stats').replaceChildren(
+        h('b', {}, String(stat.pages)), stat.pages === 1 ? ' page · ' : ' pages · ',
+        h('b', {}, `${page.width}×${page.height}`), ' · ',
+        h('b', {}, Math.round(stat.fill * 100) + '%'), ' filled');
+}
+
+function spriteRow(sprite, frameOf) {
+    const prep = prepare(sprite, state.settings);
+    const thumb = h('canvas', { width: 28, height: 28 });
+    const ratio = Math.min(28 / sprite.width, 28 / sprite.height, 1);
+    thumb.width = Math.max(1, Math.round(sprite.width * ratio));
+    thumb.height = Math.max(1, Math.round(sprite.height * ratio));
+    thumb.getContext('2d').drawImage(sprite.source, 0, 0, thumb.width, thumb.height);
+    const frame = frameOf.get(sprite.id);
+    const isDup = frame && frame.sprite.id !== sprite.id;
+    const trimmed = prep.trim.width !== prep.sourceW || prep.trim.height !== prep.sourceH;
+    const name = frameName(sprite.path, state.settings);
+    const slash = name.lastIndexOf('/') + 1;
+    const tip = `${sprite.path}\n${prep.sourceW}×${prep.sourceH}${trimmed ? `, trimmed to ${prep.trim.width}×${prep.trim.height}` : ''}`;
+    const remove = (event) => {
+        event.stopPropagation();
+        removeSprite(sprite.id);
+    };
+
+    return h('div', { class: 'sprite-row' + (state.selected === sprite.id ? ' selected' : ''), 'data-id': sprite.id, title: tip, onclick: () => selectSprite(sprite.id) },
+        h('span', { class: 'sprite-thumb' }, thumb),
+        h('span', { class: 'sprite-name' },
+            slash ? h('span', { class: 'folder' }, name.slice(0, slash)) : null, name.slice(slash),
+            isDup ? h('span', { class: 'tag', title: 'Same pixels as ' + frame.names[0] }, 'dup') : null),
+        h('span', { class: 'sprite-meta' + (trimmed ? ' trimmed' : '') }, `${prep.sourceW}×${prep.sourceH}`),
+        h('button', { class: 'remove', title: 'Remove (Del)', onclick: remove }, '×'));
+}
+
+function framesBySprite() {
+    const ret = new Map();
+    const pages = state.result ? state.result.pages : [];
+    pages.forEach((page, pageIdx) => {
+        for (const frame of page.frames) {
+            frame.ids.forEach((id) => ret.set(id, { ...frame, page: pageIdx }));
+        }
+    });
+
+    return ret;
+}
+
+function renderList() {
+    const filter = $('#search').value.trim().toLowerCase();
+    const shown = state.sprites.filter((sprite) => !filter || sprite.path.toLowerCase().includes(filter));
+    $('#sprite-count').textContent = state.sprites.length ? String(state.sprites.length) : '';
+    if (!state.sprites.length) {
+        $('#sprite-list').replaceChildren(h('div', { class: 'list-empty' }, 'No sprites yet.'));
+        return;
+    }
+    const frameOf = framesBySprite();
+    $('#sprite-list').replaceChildren(...shown.map((sprite) => spriteRow(sprite, frameOf)));
+}
+
+function renderTabs() {
+    const pages = state.result ? state.result.pages : [];
+    $('#page-tabs').replaceChildren(...pages.map((page, idx) => h('button', {
+        class: idx === state.page ? 'active' : '',
+        onclick: () => {
+            state.page = idx;
+            renderAll();
+        },
+    }, `${imageName(state.settings, idx, pages.length)}`, h('span', {}, `${page.width}×${page.height}`))));
+}
+
+function fitZoom() {
+    const page = state.result && state.result.pages[state.page];
+    if (!page) {
+        return;
+    }
+    const viewport = $('#viewport');
+    const fit = Math.min((viewport.clientWidth - 48) / page.width, (viewport.clientHeight - 48) / page.height);
+    state.zoom = Math.max(0.05, Math.min(4, fit));
+}
+
+function setZoom(value) {
+    state.zoom = Math.max(0.05, Math.min(16, value));
+    renderPreview();
+}
+
+function renderPreview() {
+    const source = state.pageImages[state.page]?.canvas;
+    const page = state.result && state.result.pages[state.page];
+    const canvas = $('#page-canvas');
+    $('#drop-hint').hidden = Boolean(source);
+    $('#canvas-wrap').hidden = !source;
+    $('#viewport').className = 'viewport bg-' + state.view.background;
+    if (!source) {
+        return;
+    }
+    const zoom = Math.min(state.zoom, MAX_CANVAS / Math.max(page.width, page.height));
+    canvas.width = Math.round(page.width * zoom);
+    canvas.height = Math.round(page.height * zoom);
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = zoom < 1;
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    if (state.view.outlines) {
+        drawOutlines(ctx, page, zoom);
+    }
+    $('#zoom-label').textContent = Math.round(zoom * 100) + '%';
+    showSelected();
+}
+
+function drawOutlines(ctx, page, zoom) {
+    ctx.strokeStyle = 'rgba(232, 89, 12, 0.7)';
+    ctx.lineWidth = 1;
+    for (const frame of page.frames) {
+        const { width, height } = frame.prep.trim;
+        ctx.strokeRect(Math.round(frame.x * zoom) + 0.5, Math.round(frame.y * zoom) + 0.5, Math.round(width * zoom) - 1, Math.round(height * zoom) - 1);
+    }
+}
+
+function renderSettingsCode() {
+    const code = $('#loader-code');
+    if (!code) {
+        return;
+    }
+    code.textContent = state.result ? loaderCode(state.result.pages, state.settings) : '// add some sprites first';
+}
+
+function renderStatus() {
+    if (state.error) {
+        setStatus(state.error, true);
+        return;
+    }
+    if (!state.result) {
+        setStatus('');
+        return;
+    }
+    const stat = state.result.stats;
+    const clashes = nameClashes();
+    const parts = [
+        `${stat.sprites} sprites`,
+        stat.duplicates ? `${stat.duplicates} duplicate${stat.duplicates === 1 ? '' : 's'} stored once` : null,
+        `${formatBytes(stat.sourcePixels)} in → ${formatBytes(stat.pixels)} out`,
+        `packed in ${state.result.ms} ms`,
+        clashes.length ? `name clash: ${clashes.slice(0, 3).join(', ')}${clashes.length > 3 ? '…' : ''} (turn on "Keep folders")` : null,
+    ];
+    setStatus(parts.filter(Boolean).join('  ·  '), clashes.length > 0);
+}
+
+function renderAll() {
+    renderStats();
+    renderList();
+    renderTabs();
+    renderPreview();
+    renderSettingsCode();
+    renderStatus();
+}
+
+function frameAt(event) {
+    const page = state.result && state.result.pages[state.page];
+    if (!page) {
+        return null;
+    }
+    const rect = $('#page-canvas').getBoundingClientRect();
+    const x = (event.clientX - rect.left) * (page.width / rect.width);
+    const y = (event.clientY - rect.top) * (page.height / rect.height);
+
+    return page.frames.find((frame) => x >= frame.x && y >= frame.y && x < frame.x + frame.prep.trim.width && y < frame.y + frame.prep.trim.height) || null;
+}
+
+function placeBox(frame) {
+    const box = $('#hover-box');
+    const page = state.result && state.result.pages[state.page];
+    box.hidden = !frame || !page;
+    if (box.hidden) {
+        return;
+    }
+    const scale = $('#page-canvas').width / page.width;
+    box.style.left = frame.x * scale + 'px';
+    box.style.top = frame.y * scale + 'px';
+    box.style.width = frame.prep.trim.width * scale + 'px';
+    box.style.height = frame.prep.trim.height * scale + 'px';
+}
+
+function describe(frame) {
+    const { trim, sourceW, sourceH } = frame.prep;
+    const extra = frame.names.length > 1 ? `  ·  also ${frame.names.slice(1).join(', ')}` : '';
+
+    return `${frame.names[0]}  ·  frame ${frame.x}, ${frame.y}, ${trim.width}×${trim.height}  ·  source ${sourceW}×${sourceH}, offset ${trim.x}, ${trim.y}${extra}`;
+}
+
+function onHover(event) {
+    const frame = frameAt(event);
+    placeBox(frame);
+    if (frame) {
+        setStatus(describe(frame));
+        return;
+    }
+    showSelected();
+}
+
+function selectSprite(id) {
+    state.selected = id;
+    const frame = framesBySprite().get(id);
+    if (frame && frame.page !== state.page) {
+        state.page = frame.page;
+        renderTabs();
+        renderPreview();
+    }
+    for (const row of document.querySelectorAll('.sprite-row')) {
+        row.classList.toggle('selected', Number(row.dataset.id) === id);
+    }
+    showSelected();
+}
+
+function showSelected() {
+    const frame = state.selected ? framesBySprite().get(state.selected) : null;
+    placeBox(frame && frame.page === state.page ? frame : null);
+    if (frame) {
+        setStatus(describe(frame));
+    }
+}
+
+function onCanvasClick(event) {
+    const frame = frameAt(event);
+    if (!frame) {
+        return;
+    }
+    selectSprite(frame.sprite.id);
+    document.querySelector(`.sprite-row[data-id="${frame.sprite.id}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+function update(key, value) {
+    state.settings = { ...state.settings, [key]: value };
+    store.set(SETTINGS_KEY, state.settings);
+    repack();
+}
+
+function numberInput(key, min, max) {
+    const input = h('input', { type: 'number', min, max, value: state.settings[key] });
+    input.addEventListener('change', () => {
+        const value = Math.max(min, Math.min(max, Math.round(Number(input.value) || 0)));
+        input.value = value;
+        update(key, value);
+    });
+
+    return input;
+}
+
+const CONTROLS = {
+    text(field) {
+        const input = h('input', { type: 'text', value: state.settings[field.key], spellcheck: 'false' });
+        input.addEventListener('change', () => update(field.key, input.value.trim().replace(/[^\w.-]+/g, '_') || DEFAULTS[field.key]));
+
+        return input;
+    },
+    number: (field) => numberInput(field.key, field.min, field.max),
+    select(field) {
+        const input = h('select', {}, field.options.map(([value, label]) => h('option', { value: String(value) }, label)));
+        input.value = String(state.settings[field.key]);
+        input.addEventListener('change', () => update(field.key, field.numeric ? Number(input.value) : input.value));
+
+        return input;
+    },
+    size: (field) => h('div', { class: 'pair' }, numberInput(field.keys[0], 16, 8192), '×', numberInput(field.keys[1], 16, 8192)),
+};
+
+function toggle(key, label, title) {
+    const input = h('input', { type: 'checkbox' });
+    input.checked = Boolean(state.settings[key]);
+    input.addEventListener('change', () => update(key, input.checked));
+
+    return h('label', { class: 'check', title }, input, label);
+}
+
+const GROUPS = [
+    { title: 'Output', fields: [
+        { key: 'name', label: 'Name', type: 'text' },
+        { key: 'format', label: 'Data format', type: 'select', options: Object.entries(FORMATS).map(([key, format]) => [key, format.label]) },
+        { key: 'imageType', label: 'Image format', type: 'select', options: Object.entries(IMAGE_TYPES).map(([key, type]) => [key, type.label]) },
+    ], toggles: [['prettyJson', 'Readable JSON (indented)']] },
+    { title: 'Size', fields: [
+        { keys: ['maxWidth', 'maxHeight'], label: 'Max page', type: 'size' },
+    ], toggles: [['pot', 'Power of two sizes', 'Pages are 256, 512, 1024 … wide and high'], ['square', 'Square pages']] },
+    { title: 'Layout', fields: [
+        { key: 'heuristic', label: 'Algorithm', type: 'select', options: [['auto', 'Best of all (slower)'], ...Object.entries(HEURISTICS)] },
+        { key: 'padding', label: 'Padding', type: 'number', min: 0, max: 64 },
+        { key: 'border', label: 'Border', type: 'number', min: 0, max: 64 },
+        { key: 'extrude', label: 'Extrude', type: 'number', min: 0, max: 16 },
+    ], hint: 'Padding is space between sprites, border is space at the page edge. Extrude repeats edge pixels outward to stop seams on tiles.' },
+    { title: 'Sprites', fields: [
+        { key: 'scale', label: 'Scale', type: 'select', numeric: true, options: [[1, '100%'], [0.75, '75%'], [0.5, '50%'], [0.25, '25%']] },
+        { key: 'threshold', label: 'Alpha cut-off', type: 'number', min: 0, max: 254 },
+    ], toggles: [
+        ['trim', 'Trim transparent edges', 'Phaser puts the offsets back, so trimmed sprites still line up'],
+        ['dedupe', 'Store identical sprites once'],
+        ['keepFolders', 'Keep folder names (hero/run_01)'],
+        ['stripExtension', 'Drop file extensions from names'],
+    ] },
+];
+
+function section(title, ...body) {
+    const node = h('div', { class: 'group' + (state.view.closed.includes(title) ? ' closed' : '') });
+    const head = h('button', { class: 'group-head', onclick: () => {
+        node.classList.toggle('closed');
+        state.view.closed = node.classList.contains('closed') ? [...state.view.closed, title] : state.view.closed.filter((item) => item !== title);
+        store.set(VIEW_KEY, state.view);
+    } }, title);
+    node.append(head, h('div', { class: 'group-body' }, ...body));
+
+    return node;
+}
+
+function renderSettings() {
+    const groups = GROUPS.map((group) => section(group.title,
+        group.fields.map((field) => h('div', { class: 'field' }, h('label', {}, field.label), CONTROLS[field.type](field))),
+        group.toggles ? h('div', { class: 'toggles' }, group.toggles.map(([key, label, title]) => toggle(key, label, title))) : null,
+        group.hint ? h('p', { class: 'hint' }, group.hint) : null));
+    const code = h('pre', { class: 'code', id: 'loader-code' });
+    const copy = h('button', { class: 'button', onclick: () => navigator.clipboard.writeText(code.textContent).then(() => setStatus('Copied the Phaser code')) }, 'Copy');
+    $('#settings').replaceChildren(...groups, section('Phaser code', code,
+        h('div', { class: 'code-tools' }, copy, h('span', { class: 'hint', style: 'margin: 0' }, 'Files go in assets/'))));
+}
+
+function imageBytes(image) {
+    if (state.settings.imageType !== 'webp') {
+        return encodePng(image);
+    }
+
+    return new Promise((resolve) => image.canvas.toBlob(resolve, 'image/webp', 0.92)).then((blob) => blob.arrayBuffer()).then((buffer) => new Uint8Array(buffer));
+}
+
+function save(blob, name) {
+    const link = h('a', { href: URL.createObjectURL(blob), download: name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+}
+
+async function outputFiles() {
+    const pages = state.result.pages;
+    const encoder = new TextEncoder();
+    const images = await Promise.all(state.pageImages.map(async (image, idx) => ({ name: imageName(state.settings, idx, pages.length), data: await imageBytes(image) })));
+    const data = dataFiles(pages, state.settings).map((file) => ({ name: file.name, data: encoder.encode(file.text) }));
+
+    return [...data, ...images];
+}
+
+async function downloadZip() {
+    const files = await outputFiles();
+    save(zip(files), state.settings.name + '.zip');
+    setStatus(`Downloaded ${state.settings.name}.zip: ${files.map((file) => file.name).join(', ')}`);
+}
+
+async function downloadImage() {
+    const pages = state.result.pages;
+    const bytes = await imageBytes(state.pageImages[state.page]);
+    save(new Blob([bytes], { type: IMAGE_TYPES[state.settings.imageType].mime }), imageName(state.settings, state.page, pages.length));
+}
+
+function downloadData() {
+    for (const file of dataFiles(state.result.pages, state.settings)) {
+        save(new Blob([file.text], { type: 'application/json' }), file.name);
+    }
+}
+
+let saveTimer = null;
+let queue = Promise.resolve();
+
+function serial(task) {
+    const ret = queue.then(task);
+    queue = ret.catch(() => {});
+
+    return ret;
+}
+
+function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 400);
+}
+
+function thumbnail() {
+    const first = state.pageImages[0];
+    if (!first) {
+        return '';
+    }
+    const ratio = Math.min(1, 160 / Math.max(first.width, first.height));
+    const canvas = h('canvas', { width: Math.max(1, Math.round(first.width * ratio)), height: Math.max(1, Math.round(first.height * ratio)) });
+    canvas.getContext('2d').drawImage(first.canvas, 0, 0, canvas.width, canvas.height);
+
+    return canvas.toDataURL('image/png');
+}
+
+function summary() {
+    const pages = state.result ? state.result.pages : [];
+
+    return { sprites: state.sprites.length, pages: pages.length, size: pages[0] ? `${pages[0].width}×${pages[0].height}` : '' };
+}
+
+async function uploadSprites(id) {
+    const pending = state.sprites.filter((sprite) => state.uploaded.get(sprite.path) !== sprite.id);
+    await Promise.all(pending.map(async (sprite) => {
+        await putFile(id, 'sprites', sprite.path, sprite.blob);
+        state.uploaded.set(sprite.path, sprite.id);
+    }));
+}
+
+async function writeProject() {
+    if (state.loading || (!state.project && !state.sprites.length)) {
+        return;
+    }
+    if (!state.project) {
+        const made = await createProject('Untitled');
+        state.project = { id: made.id, name: 'Untitled', created: Date.now(), folder: made.folder };
+        state.uploaded = new Map();
+        renderProjectName();
+    }
+    const { id, name, created } = state.project;
+    await uploadSprites(id);
+    await saveProject(id, { name, created, settings: state.settings, summary: summary(), sprites: state.sprites.map((sprite) => sprite.path), thumb: thumbnail() });
+    store.set(LAST_KEY, { id });
+}
+
+function saveNow() {
+    clearTimeout(saveTimer);
+
+    return serial(writeProject).catch((error) => setStatus(`Couldn't save the project: ${error.message}`, true));
+}
+
+async function openProject(id) {
+    await saveNow();
+    const project = await loadProject(id);
+    if (!project) {
+        setStatus('That project folder is gone or unreadable', true);
+        return;
+    }
+    state.loading = true;
+    state.project = { id: project.id, name: project.name, created: project.created, folder: project.folder };
+    state.settings = { ...DEFAULTS, ...project.settings };
+    state.selected = null;
+    state.page = 0;
+    state.fitted = false;
+    renderSettings();
+    renderProjectName();
+    setStatus(`Opening ${project.name}…`);
+    const loaded = await Promise.all(project.sprites.map((rel) => fetchSprite(id, rel).then((blob) => loadSprite(blob, rel)).catch(() => null)));
+    state.sprites = loaded.filter(Boolean);
+    state.uploaded = new Map(state.sprites.map((sprite) => [sprite.path, sprite.id]));
+    state.loading = false;
+    store.set(LAST_KEY, { id });
+    runPack();
+    const missing = project.sprites.length - state.sprites.length;
+    if (missing) {
+        setStatus(`${missing} sprite file(s) missing from ${project.folder}/sprites`, true);
+    }
+}
+
+async function newProject() {
+    await saveNow();
+    state.project = null;
+    state.sprites = [];
+    state.selected = null;
+    state.fitted = false;
+    store.set(LAST_KEY, {});
+    renderProjectName();
+    closeProjects();
+    runPack();
+    renderRecent();
+}
+
+async function reopenLast() {
+    const last = store.get(LAST_KEY, {}).id;
+    if (last) {
+        await openProject(last);
+    }
+    renderRecent();
+}
+
+async function publish() {
+    if (!state.result || !state.result.pages.length) {
+        return;
+    }
+    await saveNow();
+    if (!state.project) {
+        return;
+    }
+    setStatus('Publishing…');
+    const files = await outputFiles();
+    const { id, folder } = state.project;
+    await serial(async () => {
+        await clearOutput(id);
+        await Promise.all(files.map((file) => putFile(id, 'output', file.name, file.data)));
+    });
+    setStatus(`Published ${files.length} files to ${folder}/output`);
+}
+
+function renderProjectName() {
+    $('#project-name').textContent = state.project ? state.project.name : 'Untitled';
+    $('#project-name').classList.toggle('unsaved', !state.project);
+    $('#project-name').title = state.project ? `Rename (saved in ${state.project.folder})` : 'Saved automatically once you add sprites';
+}
+
+async function applyName(name) {
+    const { id } = state.project;
+    state.project.name = name;
+    renderProjectName();
+    const moved = await serial(() => renameProject(id, name));
+    if (state.project && state.project.id === id) {
+        state.project.id = moved.id;
+        state.project.folder = moved.folder;
+        renderProjectName();
+    }
+    await saveNow();
+}
+
+function startRename() {
+    if (!state.project) {
+        return;
+    }
+    const button = $('#project-name');
+    const input = h('input', { class: 'rename', value: state.project.name, spellcheck: 'false' });
+    const finish = (keep) => {
+        const name = input.value.trim();
+        input.replaceWith(button);
+        if (keep && name && name !== state.project.name) {
+            applyName(name).catch((error) => setStatus(`Couldn't rename: ${error.message}`, true));
+        }
+    };
+    input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === 'Escape') {
+            input.onblur = null;
+            finish(event.key === 'Enter');
+        }
+    });
+    input.onblur = () => finish(true);
+    button.replaceWith(input);
+    input.select();
+}
+
+function timeAgo(time) {
+    const mins = Math.round((Date.now() - time) / 60000);
+    const steps = [[1, 'just now'], [60, `${mins} min ago`], [1440, `${Math.round(mins / 60)} h ago`], [10080, `${Math.round(mins / 1440)} d ago`]];
+    const hit = steps.find(([limit]) => mins < limit);
+
+    return hit ? hit[1] : new Date(time).toLocaleDateString();
+}
+
+function describeProject(project) {
+    const info = project.summary || { sprites: 0 };
+    const pages = info.pages ? `${info.pages} page${info.pages === 1 ? '' : 's'}` : null;
+
+    return [`${info.sprites} sprite${info.sprites === 1 ? '' : 's'}`, pages, info.size, timeAgo(project.updated)].filter(Boolean).join(' · ');
+}
+
+async function removeProject(project) {
+    if (!confirm(`Delete "${project.name}" and its folder (projects/${project.id})? This can't be undone.`)) {
+        return;
+    }
+    await serial(() => deleteProject(project.id));
+    if (state.project && state.project.id === project.id) {
+        state.project = null;
+        state.sprites = [];
+        await newProject();
+        showProjects();
+        return;
+    }
+    renderProjects();
+    renderRecent();
+}
+
+function projectRow(project) {
+    const isOpen = state.project && state.project.id === project.id;
+    const open = () => {
+        closeProjects();
+        openProject(project.id);
+    };
+
+    return h('div', { class: 'project-row' + (isOpen ? ' open' : '') },
+        h('button', { class: 'project-thumb', onclick: open }, project.summary && project.summary.pages ? h('img', { src: thumbUrl(project), alt: '' }) : null),
+        h('div', { class: 'project-text' },
+            h('button', { class: 'project-title', onclick: open }, project.name, isOpen ? h('span', { class: 'tag' }, 'open') : null),
+            h('span', { class: 'project-meta' }, `projects/${project.id} · ${describeProject(project)}`)),
+        h('button', { class: 'button flat', title: 'Delete project folder', onclick: () => removeProject(project) }, 'Delete'));
+}
+
+async function fetchList() {
+    try {
+        return await listProjects();
+    } catch (error) {
+        return { folder: '', projects: [], offline: true };
+    }
+}
+
+async function renderProjects() {
+    const { folder, projects, offline } = await fetchList();
+    const empty = offline ? 'Projects need the local server: run npm start in the Atlas Packer folder.' : 'No projects yet. One gets saved as soon as you add sprites.';
+    $('#project-list').replaceChildren(...(projects.length ? projects.map(projectRow) : [h('p', { class: 'list-empty' }, empty)]));
+    $('#projects-folder').textContent = folder || '(no server)';
+}
+
+async function renderRecent() {
+    const projects = (await fetchList()).projects.slice(0, 4);
+    $('#recent').hidden = !projects.length;
+    $('#recent-list').replaceChildren(...projects.map((project) => h('button', { class: 'recent', onclick: () => openProject(project.id) },
+        h('span', {}, project.name), h('span', { class: 'project-meta' }, describeProject(project)))));
+}
+
+function showProjects() {
+    $('#projects').showModal();
+    renderProjects();
+}
+
+function closeProjects() {
+    if ($('#projects').open) {
+        $('#projects').close();
+    }
+}
+
+function bindProjects() {
+    $('#projects-new').addEventListener('click', newProject);
+    $('#projects-close').addEventListener('click', closeProjects);
+    $('#projects').addEventListener('click', (event) => {
+        if (event.target === $('#projects')) {
+            closeProjects();
+        }
+    });
+}
+
+function setTheme(theme) {
+    state.view.theme = theme;
+    store.set(VIEW_KEY, state.view);
+    document.documentElement.dataset.theme = theme;
+}
+
+function toggleTheme() {
+    setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+}
+
+function bindView() {
+    for (const button of document.querySelectorAll('#background button')) {
+        button.classList.toggle('active', button.dataset.bg === state.view.background);
+        button.addEventListener('click', () => {
+            state.view.background = button.dataset.bg;
+            store.set(VIEW_KEY, state.view);
+            document.querySelectorAll('#background button').forEach((item) => item.classList.toggle('active', item === button));
+            renderPreview();
+        });
+    }
+    $('#outlines').checked = state.view.outlines;
+    $('#outlines').addEventListener('change', () => {
+        state.view.outlines = $('#outlines').checked;
+        store.set(VIEW_KEY, state.view);
+        renderPreview();
+    });
+    $('#zoom-in').addEventListener('click', () => setZoom(state.zoom * 1.25));
+    $('#zoom-out').addEventListener('click', () => setZoom(state.zoom / 1.25));
+    $('#zoom-fit').addEventListener('click', () => {
+        fitZoom();
+        renderPreview();
+    });
+    const canvas = $('#page-canvas');
+    canvas.addEventListener('mousemove', onHover);
+    canvas.addEventListener('mouseleave', () => showSelected());
+    canvas.addEventListener('click', onCanvasClick);
+    $('#viewport').addEventListener('wheel', (event) => {
+        if (!event.ctrlKey && !event.metaKey) {
+            return;
+        }
+        event.preventDefault();
+        setZoom(state.zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15));
+    }, { passive: false });
+}
+
+function bindDrop() {
+    const viewport = $('#viewport');
+    window.addEventListener('dragover', (event) => {
+        event.preventDefault();
+        viewport.classList.add('drop-target');
+    });
+    window.addEventListener('dragleave', (event) => {
+        if (!event.relatedTarget) {
+            viewport.classList.remove('drop-target');
+        }
+    });
+    window.addEventListener('drop', (event) => {
+        event.preventDefault();
+        viewport.classList.remove('drop-target');
+        fromDrop(event);
+    });
+}
+
+function bindButtons() {
+    const clicks = {
+        '#add-files': () => $('#file-input').click(),
+        '#add-folder': () => $('#folder-input').click(),
+        '#clear': () => {
+            state.sprites = [];
+            state.selected = null;
+            repack();
+        },
+        '#project-name': startRename,
+        '#open-projects': showProjects,
+        '#download-zip': downloadZip,
+        '#download-image': downloadImage,
+        '#download-data': downloadData,
+        '#publish': publish,
+        '#theme': toggleTheme,
+    };
+    for (const [selector, run] of Object.entries(clicks)) {
+        $(selector).addEventListener('click', run);
+    }
+    for (const button of document.querySelectorAll('[data-click]')) {
+        button.addEventListener('click', () => $('#' + button.dataset.click).click());
+    }
+    $('#file-input').addEventListener('change', () => fromInput($('#file-input'), false));
+    $('#folder-input').addEventListener('change', () => fromInput($('#folder-input'), true));
+    $('#search').addEventListener('input', renderList);
+}
+
+function bindKeys() {
+    const keys = {
+        '+': () => setZoom(state.zoom * 1.25),
+        '=': () => setZoom(state.zoom * 1.25),
+        '-': () => setZoom(state.zoom / 1.25),
+        0: () => {
+            fitZoom();
+            renderPreview();
+        },
+        Delete: () => state.selected && removeSprite(state.selected),
+        t: toggleTheme,
+    };
+    const ctrlKeys = {
+        s: () => saveNow().then(() => setStatus(state.project ? `Saved "${state.project.name}"` : 'Nothing to save yet')),
+        o: showProjects,
+        p: publish,
+    };
+    window.addEventListener('keydown', (event) => {
+        const ctrlRun = (event.ctrlKey || event.metaKey) && ctrlKeys[event.key.toLowerCase()];
+        if (ctrlRun) {
+            event.preventDefault();
+            ctrlRun();
+            return;
+        }
+        if (/^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName) || event.ctrlKey || event.metaKey) {
+            return;
+        }
+        if (keys[event.key]) {
+            event.preventDefault();
+            keys[event.key]();
+        }
+    });
+}
+
+renderSettings();
+bindView();
+bindDrop();
+bindButtons();
+bindKeys();
+bindProjects();
+renderProjectName();
+renderAll();
+reopenLast();
+window.atlasPacker = { state, addFiles, findSequences, saveNow, openProject };

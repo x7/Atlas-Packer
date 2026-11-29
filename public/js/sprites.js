@@ -1,0 +1,78 @@
+import { decode, scale, toCanvas } from './pixels.js';
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+
+let nextId = 1;
+
+export function isImage(file) {
+    return IMAGE_FILE.test(file.name) || /^image\//.test(file.type);
+}
+
+export function frameName(path, { keepFolders, stripExtension }) {
+    const parts = path.split('/').filter(Boolean);
+    const name = keepFolders ? parts.join('/') : parts[parts.length - 1];
+
+    return stripExtension ? name.replace(/\.[^./]+$/, '') : name;
+}
+
+export async function loadSprite(file, path) {
+    const image = await decode(file);
+
+    return { id: nextId++, path, blob: file, file: file.name || path.split('/').pop(), bytes: file.size, image, source: toCanvas(image), width: image.width, height: image.height, cache: new Map() };
+}
+
+function opaqueBounds(data, width, height, threshold) {
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < height; y++) {
+        const row = y * width * 4;
+        for (let x = 0; x < width; x++) {
+            const solid = data[row + x * 4 + 3] > threshold;
+            minX = solid && x < minX ? x : minX;
+            maxX = solid && x > maxX ? x : maxX;
+            minY = solid && y < minY ? y : minY;
+            maxY = solid && y > maxY ? y : maxY;
+        }
+    }
+    if (maxX < 0) {
+        return null;
+    }
+
+    return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
+function fingerprint(image, bounds) {
+    let hash = 0x811c9dc5;
+    for (let row = 0; row < bounds.height; row++) {
+        const from = ((bounds.y + row) * image.width + bounds.x) * 4;
+        hash = hashBytes(hash, image.data.subarray(from, from + bounds.width * 4));
+    }
+
+    return `${bounds.width}x${bounds.height}:${(hash >>> 0).toString(16)}`;
+}
+
+function hashBytes(hash, bytes) {
+    let ret = hash;
+    for (const byte of bytes) {
+        ret ^= byte;
+        ret = Math.imul(ret, 0x01000193);
+    }
+
+    return ret;
+}
+
+export function prepare(sprite, { scale: factor = 1, trim = true, threshold = 0 }) {
+    const key = `${factor}|${trim}|${threshold}`;
+    if (sprite.cache.has(key)) {
+        return sprite.cache.get(key);
+    }
+    const image = factor === 1 ? sprite.image : scale(sprite.image, factor);
+    const { width, height } = image;
+    const bounds = trim ? opaqueBounds(image.data, width, height, threshold) || { x: 0, y: 0, width: 1, height: 1 } : { x: 0, y: 0, width, height };
+    const ret = { image, sourceW: width, sourceH: height, trim: bounds, hash: fingerprint(image, bounds) };
+    sprite.cache.set(key, ret);
+
+    return ret;
+}

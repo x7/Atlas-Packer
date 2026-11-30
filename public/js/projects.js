@@ -62,3 +62,7 @@ export async function fetchSprite(id, rel) {
 export function thumbUrl(project) {
     return `${API}/${project.id}/thumb.png?v=${project.updated}`;
 }
+
+export function watchProject(id) {
+    return call(`${API}/${id}/watch`);
+}

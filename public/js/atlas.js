@@ -2,20 +2,25 @@ import { pack } from './pack.js';
 import { prepare, frameName } from './sprites.js';
 import { blank, blit, stretch } from './pixels.js';
 
-export const FORMATS = {
-    phaser3: { label: 'Phaser 3 (multiatlas)', ext: 'json' },
-    hash: { label: 'JSON Hash (TexturePacker)', ext: 'json' },
-    array: { label: 'JSON Array (TexturePacker)', ext: 'json' },
-};
-
 export const IMAGE_TYPES = {
     png: { label: 'PNG (lossless)', mime: 'image/png' },
     webp: { label: 'WebP (lossy, smaller)', mime: 'image/webp' },
 };
 
-const APP = { app: 'Atlas Packer', version: '1.0.0' };
+// Phaser reads frame.pivot and uses it as the default origin for anything using that frame
+export const PIVOTS = {
+    none: { label: 'Not set' },
+    center: { label: 'Center', x: 0.5, y: 0.5 },
+    'bottom-center': { label: 'Bottom center', x: 0.5, y: 1 },
+    'top-center': { label: 'Top center', x: 0.5, y: 0 },
+    'top-left': { label: 'Top left', x: 0, y: 0 },
+    'bottom-left': { label: 'Bottom left', x: 0, y: 1 },
+};
 
-export function build(sprites, settings) {
+export const APP = { app: 'Atlas Packer', version: '1.0.0' };
+
+// one item per unique sprite, sized with padding and extrude so the packer only sees rectangles
+export function collect(sprites, settings) {
     const extrude = settings.extrude;
     const items = new Map();
     for (const sprite of sprites) {
@@ -33,16 +38,43 @@ export function build(sprites, settings) {
             height: prep.trim.height + extrude * 2 + settings.padding,
         });
     }
-    const pages = pack([...items.values()], settings).map((page) => ({
+
+    return [...items.values()];
+}
+
+// plain data in and out so it can run in a worker: [{ width, height, frames: [{ index, x, y }] }]
+export function packRects(rects, settings) {
+    const indexed = rects.map((rect, index) => ({ width: rect.width, height: rect.height, index }));
+
+    return pack(indexed, settings).map((page) => ({
         width: page.width,
         height: page.height,
-        frames: page.frames.map(({ item, x, y }) => ({
-            members: item.members, names: item.members.map((member) => member.name), ids: item.members.map((member) => member.id),
-            prep: item.prep, sprite: item.sprite, x: x + extrude, y: y + extrude,
-        })),
+        frames: page.frames.map(({ item, x, y }) => ({ index: item.index, x, y })),
+    }));
+}
+
+export function assemble(sprites, items, packed, settings) {
+    const extrude = settings.extrude;
+    const pages = packed.map((page) => ({
+        width: page.width,
+        height: page.height,
+        frames: page.frames.map(({ index, x, y }) => {
+            const item = items[index];
+
+            return {
+                members: item.members, names: item.members.map((member) => member.name), ids: item.members.map((member) => member.id),
+                prep: item.prep, sprite: item.sprite, x: x + extrude, y: y + extrude,
+            };
+        }),
     }));
 
     return { pages, stats: stats(sprites, pages) };
+}
+
+export function build(sprites, settings) {
+    const items = collect(sprites, settings);
+
+    return assemble(sprites, items, packRects(items, settings), settings);
 }
 
 function stats(sprites, pages) {
@@ -103,14 +135,9 @@ export function imageName(settings, index, count) {
     return count > 1 || settings.format === 'phaser3' ? `${settings.name}${index}.${ext}` : `${settings.name}.${ext}`;
 }
 
-export function dataName(settings, index, count) {
-    return settings.format !== 'phaser3' && count > 1 ? `${settings.name}${index}.json` : `${settings.name}.json`;
-}
-
-function frameEntry(frame, member) {
+function frameEntry(frame, member, pivot) {
     const { trim, sourceW, sourceH } = member.prep;
-
-    return {
+    const ret = {
         filename: member.name,
         frame: { x: frame.x, y: frame.y, w: trim.width, h: trim.height },
         rotated: false,
@@ -118,60 +145,18 @@ function frameEntry(frame, member) {
         spriteSourceSize: { x: trim.x, y: trim.y, w: trim.width, h: trim.height },
         sourceSize: { w: sourceW, h: sourceH },
     };
+    if(pivot && pivot.x !== undefined) {
+        ret.pivot = { x: pivot.x, y: pivot.y };
+    }
+
+    return ret;
 }
 
-function pageEntries(page) {
-    return page.frames.flatMap((frame) => frame.members.map((member) => frameEntry(frame, member)))
+export function pageEntries(page, settings) {
+    const pivot = PIVOTS[settings.pivot];
+
+    return page.frames.flatMap((frame) => frame.members.map((member) => frameEntry(frame, member, pivot)))
         .sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true }));
-}
-
-function meta(settings, page, index, count) {
-    return { ...APP, image: imageName(settings, index, count), format: 'RGBA8888', size: { w: page.width, h: page.height }, scale: String(settings.scale) };
-}
-
-export function dataFiles(pages, settings) {
-    const count = pages.length;
-    if (settings.format === 'phaser3') {
-        const textures = pages.map((page, idx) => ({
-            image: imageName(settings, idx, count), format: 'RGBA8888', size: { w: page.width, h: page.height }, scale: settings.scale,
-            frames: pageEntries(page),
-        }));
-
-        return [{ name: dataName(settings, 0, count), text: JSON.stringify({ textures, meta: APP }, null, settings.prettyJson ? 2 : 0) }];
-    }
-    const toHash = (entries) => Object.fromEntries(entries.map(({ filename, ...rest }) => [filename, rest]));
-
-    return pages.map((page, idx) => {
-        const entries = pageEntries(page);
-        const frames = settings.format === 'hash' ? toHash(entries) : entries;
-
-        return { name: dataName(settings, idx, count), text: JSON.stringify({ frames, meta: meta(settings, page, idx, count) }, null, settings.prettyJson ? 2 : 0) };
-    });
-}
-
-export function loaderCode(pages, settings) {
-    const key = settings.name;
-    const count = pages.length;
-    const lines = ['// preload()'];
-    if (settings.format === 'phaser3') {
-        lines.push(`this.load.multiatlas('${key}', 'assets/${dataName(settings, 0, count)}', 'assets/');`);
-    }
-    if (settings.format !== 'phaser3') {
-        lines.push(...pages.map((page, idx) => `this.load.atlas('${count > 1 ? key + idx : key}', 'assets/${imageName(settings, idx, count)}', 'assets/${dataName(settings, idx, count)}');`));
-    }
-    const sequences = findSequences(pages.flatMap((page) => page.frames.flatMap((frame) => frame.names)));
-    if (sequences.length && (settings.format === 'phaser3' || count === 1)) {
-        lines.push('', '// create()');
-        lines.push(...sequences.map((seq) => animationLine(key, seq)));
-    }
-
-    return lines.join('\n');
-}
-
-function animationLine(key, seq) {
-    const frames = `this.anims.generateFrameNames('${key}', { prefix: '${seq.prefix}', start: ${seq.start}, end: ${seq.end}, zeroPad: ${seq.pad}${seq.suffix ? `, suffix: '${seq.suffix}'` : ''} })`;
-
-    return `this.anims.create({ key: '${seq.prefix.replace(/[_\-/. ]+$/, '') || key}', frames: ${frames}, frameRate: 12, repeat: -1 });`;
 }
 
 export function findSequences(names) {
@@ -183,8 +168,9 @@ export function findSequences(names) {
         }
         const [, prefix, digits, suffix = ''] = match;
         const key = `${prefix}|${suffix}`;
-        const group = groups.get(key) || { prefix, suffix, digits: [] };
+        const group = groups.get(key) || { prefix, suffix, digits: [], names: [] };
         group.digits.push(digits);
+        group.names.push(name);
         groups.set(key, group);
     }
 
@@ -196,6 +182,7 @@ export function findSequences(names) {
         return {
             prefix: group.prefix, suffix: group.suffix, pad: padded ? group.digits[0].length : 0,
             start: Math.min(...numbers), end: Math.max(...numbers), count: numbers.length,
+            names: group.names.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
         };
     });
 }

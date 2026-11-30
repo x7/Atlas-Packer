@@ -149,6 +149,26 @@ function nextPot(value) {
     return ret;
 }
 
+function largestPot(value) {
+    let ret = 1;
+    while(ret * 2 <= value) {
+        ret *= 2;
+    }
+
+    return ret;
+}
+
+// pot and square pages get rounded up after packing, so shrink the limit first or they end up past the max
+function pageLimit(opts) {
+    let width = opts.pot ? largestPot(opts.maxWidth) : opts.maxWidth;
+    let height = opts.pot ? largestPot(opts.maxHeight) : opts.maxHeight;
+    if(opts.square) {
+        width = height = Math.min(width, height);
+    }
+
+    return { width, height };
+}
+
 function pageSize(frames, options) {
     const used = extent(frames);
     let width = used.width - options.padding + options.border * 2;
@@ -199,11 +219,13 @@ function tightest(items, maxWidth, maxHeight, heuristic) {
 
 export function pack(items, options) {
     const opts = { maxWidth: 2048, maxHeight: 2048, border: 0, padding: 0, pot: false, square: false, heuristic: 'auto', ...options };
-    const binWidth = opts.maxWidth - opts.border * 2 + opts.padding;
-    const binHeight = opts.maxHeight - opts.border * 2 + opts.padding;
+    const limit = pageLimit(opts);
+    const binWidth = limit.width - opts.border * 2 + opts.padding;
+    const binHeight = limit.height - opts.border * 2 + opts.padding;
     const tooBig = items.filter((item) => item.width > binWidth || item.height > binHeight);
     if (tooBig.length) {
-        throw new Error(`${tooBig.length} sprite(s) are bigger than the ${opts.maxWidth}×${opts.maxHeight} page`);
+        const why = limit.width !== opts.maxWidth || limit.height !== opts.maxHeight ? ` (the biggest ${opts.square ? 'square ' : ''}${opts.pot ? 'power of two ' : ''}page that fits in ${opts.maxWidth}×${opts.maxHeight})` : '';
+        throw new Error(`${tooBig.length} sprite(s) are bigger than the ${limit.width}×${limit.height} page${why}`);
     }
 
     const pages = [];

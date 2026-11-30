@@ -2,6 +2,7 @@
 const fs = require('fs');
 const fsp = require('fs/promises');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
@@ -11,6 +12,8 @@ const TYPES = {
     '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp',
     '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.bmp': 'image/bmp',
 };
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
 const argv = process.argv.slice(2);
 
@@ -86,10 +89,11 @@ async function walk(dir, prefix = '') {
     return nested.flat();
 }
 
-async function pruneSprites(dir, keep) {
+// only files the user removed in the app, anything new on disk is left for the watcher to pick up
+async function pruneSprites(dir, before, keep) {
     const spriteDir = path.join(dir, 'sprites');
     const wanted = new Set(keep);
-    const stale = (await walk(spriteDir)).filter((rel) => !wanted.has(rel));
+    const stale = before.filter((rel) => !wanted.has(rel));
     await Promise.all(stale.map((rel) => fsp.rm(path.join(spriteDir, rel), { force: true })));
     await removeEmptyDirs(spriteDir);
 }
@@ -129,13 +133,14 @@ async function getProject(request, response, dir, id) {
 
 async function putProject(request, response, dir, id) {
     const body = JSON.parse(await readBody(request));
+    const old = await readJson(path.join(dir, 'project.json')).catch(() => null);
     await fsp.mkdir(dir, { recursive: true });
     const meta = { name: body.name, created: body.created, updated: Date.now(), settings: body.settings, summary: body.summary, sprites: body.sprites };
     await fsp.writeFile(path.join(dir, 'project.json'), JSON.stringify(meta, null, 2));
     if (body.thumb) {
         await fsp.writeFile(path.join(dir, 'thumb.png'), Buffer.from(body.thumb.replace(/^data:[^,]*,/, ''), 'base64'));
     }
-    await pruneSprites(dir, body.sprites);
+    await pruneSprites(dir, old && old.sprites ? old.sprites : [], body.sprites);
     send(response, 200, { id, folder: dir });
 }
 
@@ -169,14 +174,72 @@ async function projectFile(request, response, dir, area, rel) {
     }
     if (request.method === 'PUT') {
         await writeFileIn(root, rel, await readBody(request));
-        send(response, 200, { ok: true });
+        send(response, 200, { ok: true, stamp: await stampOf(path.join(root, rel)) });
         return;
     }
     serveFile(response, inside(root, rel));
 }
 
+// floor, not round: copied files get a whole-ms mtime and have to match the source afterwards
+async function stampOf(file) {
+    const stat = await fsp.stat(file);
+
+    return `${Math.floor(stat.mtimeMs)}:${stat.size}`;
+}
+
+async function imageStamps(dir) {
+    const files = (await walk(dir)).filter((rel) => IMAGE_FILE.test(rel) && !rel.split('/').some((part) => part.startsWith('.')));
+    const stamps = await Promise.all(files.map((rel) => stampOf(path.join(dir, rel)).catch(() => null)));
+
+    return new Map(files.map((rel, idx) => [rel, stamps[idx]]).filter(([, stamp]) => stamp));
+}
+
+function expandHome(dir) {
+    return dir.replace(/^~(?=$|[\\/])/, os.homedir());
+}
+
+async function copyStamped(from, to) {
+    await fsp.mkdir(path.dirname(to), { recursive: true });
+    await fsp.copyFile(from, to);
+    const stat = await fsp.stat(from);
+    await fsp.utimes(to, stat.atime, stat.mtime);
+}
+
+// mirror a linked folder into sprites/, the linked folder always wins
+async function syncFolder(source, target) {
+    const stat = await fsp.stat(source).catch(() => null);
+    if (!stat || !stat.isDirectory()) {
+        throw new Error(`can't find the folder ${source}`);
+    }
+
+    if (inside(source, path.relative(source, target)) === target) {
+        throw new Error('the linked folder can\'t contain the project itself');
+    }
+
+    const from = await imageStamps(source);
+    const to = await imageStamps(target);
+    const copies = [...from].filter(([rel, stamp]) => to.get(rel) !== stamp);
+    const stale = [...to.keys()].filter((rel) => !from.has(rel));
+    await Promise.all(copies.map(([rel]) => copyStamped(path.join(source, rel), path.join(target, rel))));
+    await Promise.all(stale.map((rel) => fsp.rm(path.join(target, rel), { force: true })));
+    await removeEmptyDirs(target);
+}
+
+async function watchProject(request, response, dir) {
+    const meta = await readJson(path.join(dir, 'project.json')).catch(() => ({}));
+    const source = meta.settings && meta.settings.source;
+    const spriteDir = path.join(dir, 'sprites');
+    let error = '';
+    if (source) {
+        error = await syncFolder(path.resolve(expandHome(source)), spriteDir).then(() => '', (err) => err.message);
+    }
+
+    send(response, 200, { files: [...await imageStamps(spriteDir)], error });
+}
+
 const PROJECT_ACTIONS = {
     'GET ': getProject,
+    'GET watch': watchProject,
     'PUT ': putProject,
     'DELETE ': deleteProject,
     'POST rename': renameProject,

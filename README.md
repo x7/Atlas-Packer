@@ -12,15 +12,24 @@ The packing uses the MaxRects algorithm. By default it tries every layout method
 
 You can also set:
 
-* a max page size, power of two sizes or square pages
+* a max page size, power of two sizes or square pages (these always stay inside the max size)
 * padding between sprites and a border around the page
 * extrude, which repeats edge pixels outward so tiles don't get seams
 * scale (100%, 75%, 50% or 25%)
 * whether folder names become part of the frame names, like `hero/run_01`
+* a pivot point, like bottom center for characters, which Phaser uses as the sprite's origin so you don't have to call `setOrigin` yourself
 
 PNG output is lossless. Browsers quietly change the colour of half transparent pixels when you draw on a canvas, so the packer reads the images and writes the PNG itself to keep every pixel exactly as it was. WebP is there too if you want smaller files and don't mind a little loss.
 
-You can export as a Phaser 3 multiatlas, or as TexturePacker style JSON Hash or JSON Array, which a lot of other engines can load too. The settings panel also shows the exact Phaser code to load your atlas. If you have numbered frames like `run_01` and `run_02`, it writes the animation code for you as well.
+You can export as a Phaser 3 multiatlas, or as TexturePacker style JSON Hash or JSON Array. There are also exports for other engines:
+
+* Pixi.js, with your numbered frames grouped into `animations` ready for `AnimatedSprite`
+* Spine and libGDX `.atlas`
+* Godot 4, one `AtlasTexture` `.tres` per sprite that you can use anywhere a texture goes
+* Unity `.tpsheet`, which needs the free TexturePacker Importer from the Asset Store
+* CSS sprites, one class per sprite
+
+The settings panel shows the code to load whichever one you picked. For Phaser, if you have numbered frames like `run_01` and `run_02`, it writes the animation code for you as well.
 
 ## Running it
 
@@ -58,6 +67,10 @@ projects/heroes/
 
 Click the project name at the top to rename it, and the folder gets renamed with it. Ctrl+O opens the project list, Ctrl+S saves right away and Ctrl+P publishes.
 
+The `sprites` folder is watched while the project is open. Edit a PNG in Aseprite or drop a new one in and the atlas re-packs by itself, delete one and it's gone from the atlas.
+
+You can also link the project to a folder in your game, under Linked folder in the settings. The atlas then follows that folder: whatever images are in it (subfolders included) are what gets packed, and it keeps up as they change.
+
 If you'd rather keep projects somewhere else, start it with `node server.js --projects /path/to/folder`.
 
 You can also put the `public` folder on any static host like GitHub Pages. Packing and exporting work fine there, you just can't save projects without the server.
@@ -86,6 +99,7 @@ Everything else is in `public/js`:
 * `pack.js` does the MaxRects packing
 * `sprites.js` loads, trims and fingerprints sprites
 * `pixels.js` handles the raw pixels, the scaling and the PNG encoder
-* `atlas.js` builds the pages and writes the JSON
+* `atlas.js` builds the pages and the frame list
+* `formats.js` writes the data file for each engine
 * `projects.js` talks to the server about projects
 * `zip.js` is a tiny zip writer for the download

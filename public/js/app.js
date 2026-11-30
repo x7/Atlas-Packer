@@ -1,20 +1,21 @@
 import { HEURISTICS } from './pack.js';
 import { isImage, loadSprite, prepare, frameName } from './sprites.js';
-import { build, renderPage, dataFiles, imageName, loaderCode, findSequences, FORMATS, IMAGE_TYPES } from './atlas.js';
+import { collect, assemble, packRects, renderPage, imageName, findSequences, IMAGE_TYPES, PIVOTS } from './atlas.js';
+import { FORMATS, dataFiles, loaderCode, codeTitle } from './formats.js';
 import { zip } from './zip.js';
 import { encodePng, toCanvas } from './pixels.js';
-import { listProjects, loadProject, createProject, saveProject, renameProject, deleteProject, putFile, clearOutput, fetchSprite, thumbUrl } from './projects.js';
+import { listProjects, loadProject, createProject, saveProject, renameProject, deleteProject, putFile, clearOutput, fetchSprite, thumbUrl, watchProject } from './projects.js';
 
 const SETTINGS_KEY = 'atlas-packer:settings';
 const LAST_KEY = 'atlas-packer:last-project';
 const VIEW_KEY = 'atlas-packer:view';
-const MAX_CANVAS = 16384;
+const WATCH_MS = 1500;
 
 const DEFAULTS = {
     name: 'atlas', format: 'phaser3', imageType: 'png', prettyJson: false,
     maxWidth: 2048, maxHeight: 2048, pot: false, square: false,
     heuristic: 'auto', padding: 2, border: 0, extrude: 0,
-    scale: 1, trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true,
+    scale: 1, trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', source: '',
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -64,6 +65,9 @@ const state = {
     error: '',
     project: null,
     uploaded: new Map(),
+    stamps: new Map(),
+    removed: new Set(),
+    sourceError: '',
     loading: false,
 };
 
@@ -124,7 +128,14 @@ async function fromDrop(event) {
     addFiles(nested.flat().map(({ file, path }) => ({ file, path: single ? withoutRoot(path) : path })));
 }
 
+function forget(sprites) {
+    for(const sprite of sprites) {
+        state.removed.add(sprite.path);
+    }
+}
+
 function removeSprite(id) {
+    forget(state.sprites.filter((sprite) => sprite.id === id));
     state.sprites = state.sprites.filter((sprite) => sprite.id !== id);
     if (state.selected === id) {
         state.selected = null;
@@ -139,37 +150,82 @@ function repack() {
     packTimer = setTimeout(runPack, 60);
 }
 
-function runPack() {
-    state.error = '';
-    state.result = null;
-    state.pageImages = [];
-    if (state.sprites.length) {
-        packNow();
+let packer = null;
+let packId = 0;
+const waiting = new Map();
+
+function packInWorker(rects, settings) {
+    if(!packer) {
+        packer = new Worker(new URL('./pack-worker.js', import.meta.url), { type: 'module' });
+        packer.onmessage = ({ data }) => {
+            const done = waiting.get(data.id);
+            waiting.delete(data.id);
+            if(done) {
+                done(data);
+            }
+        };
     }
-    state.page = Math.min(state.page, Math.max(0, state.pageImages.length - 1));
-    renderAll();
-    scheduleSave();
+
+    const id = ++packId;
+    packer.postMessage({ id, rects: rects.map(({ width, height }) => ({ width, height })), settings });
+
+    return new Promise((resolve) => waiting.set(id, resolve));
 }
 
-function packNow() {
-    const started = performance.now();
+// no worker when opened from file:// or a very old browser, pack on the page instead
+async function packRectsAsync(rects, settings) {
     try {
-        state.result = build(state.sprites, state.settings);
+        return await packInWorker(rects, settings);
     } catch (error) {
-        state.error = error.message;
+        try {
+            return { pages: packRects(rects, settings) };
+        } catch (err) {
+            return { error: err.message };
+        }
+    }
+}
+
+let packRun = 0;
+
+async function runPack() {
+    const run = ++packRun;
+    const started = performance.now();
+    const sprites = state.sprites;
+    const settings = state.settings;
+    let result = null;
+    let error = '';
+    if (sprites.length) {
+        const items = collect(sprites, settings);
+        const packed = await packRectsAsync(items, settings);
+        error = packed.error || '';
+        result = packed.pages ? assemble(sprites, items, packed.pages, settings) : null;
+    }
+
+    // something changed while we were packing, a newer run will finish the job
+    if (run !== packRun) {
         return;
     }
-    state.pageImages = state.result.pages.map((page) => {
-        const image = renderPage(page, state.settings);
+
+    state.error = error;
+    state.result = result;
+    state.pageImages = result ? result.pages.map((page) => {
+        const image = renderPage(page, settings);
         image.canvas = toCanvas(image);
 
         return image;
-    });
-    state.result.ms = Math.round(performance.now() - started);
-    if (!state.fitted) {
+    }) : [];
+    if (result) {
+        result.ms = Math.round(performance.now() - started);
+    }
+
+    if (result && !state.fitted) {
         fitZoom();
         state.fitted = true;
     }
+
+    state.page = Math.min(state.page, Math.max(0, state.pageImages.length - 1));
+    renderAll();
+    scheduleSave();
 }
 
 function nameClashes() {
@@ -236,8 +292,16 @@ function spriteRow(sprite, frameOf) {
         h('button', { class: 'remove', title: 'Remove (Del)', onclick: remove }, '×'));
 }
 
+let frameCache = { result: undefined, map: null };
+
+// hover asks for this on every mouse move, so build it once per pack
 function framesBySprite() {
+    if (frameCache.result === state.result) {
+        return frameCache.map;
+    }
+
     const ret = new Map();
+    frameCache = { result: state.result, map: ret };
     const pages = state.result ? state.result.pages : [];
     pages.forEach((page, pageIdx) => {
         for (const frame of page.frames) {
@@ -286,35 +350,94 @@ function setZoom(value) {
     renderPreview();
 }
 
+// the wrap is the full zoomed size so scrolling works, the canvas only covers what's on screen.
+// a canvas the size of the whole page went past 10000px when zoomed in and ate the gpu
 function renderPreview() {
     const source = state.pageImages[state.page]?.canvas;
     const page = state.result && state.result.pages[state.page];
-    const canvas = $('#page-canvas');
+    const wrap = $('#canvas-wrap');
     $('#drop-hint').hidden = Boolean(source);
-    $('#canvas-wrap').hidden = !source;
+    wrap.hidden = !source;
     $('#viewport').className = 'viewport bg-' + state.view.background;
     if (!source) {
         return;
     }
-    const zoom = Math.min(state.zoom, MAX_CANVAS / Math.max(page.width, page.height));
-    canvas.width = Math.round(page.width * zoom);
-    canvas.height = Math.round(page.height * zoom);
-    const ctx = canvas.getContext('2d');
-    ctx.imageSmoothingEnabled = zoom < 1;
-    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-    if (state.view.outlines) {
-        drawOutlines(ctx, page, zoom);
-    }
-    $('#zoom-label').textContent = Math.round(zoom * 100) + '%';
+
+    wrap.style.width = Math.round(page.width * state.zoom) + 'px';
+    wrap.style.height = Math.round(page.height * state.zoom) + 'px';
+    $('#zoom-label').textContent = Math.round(state.zoom * 100) + '%';
+    drawVisible();
     showSelected();
 }
 
-function drawOutlines(ctx, page, zoom) {
-    ctx.strokeStyle = 'rgba(232, 89, 12, 0.7)';
+function visibleArea() {
+    const view = $('#viewport');
+    const outer = view.getBoundingClientRect();
+    const rect = $('#canvas-wrap').getBoundingClientRect();
+    const left = Math.max(rect.left, outer.left + view.clientLeft);
+    const top = Math.max(rect.top, outer.top + view.clientTop);
+    const right = Math.min(rect.right, outer.left + view.clientLeft + view.clientWidth);
+    const bottom = Math.min(rect.bottom, outer.top + view.clientTop + view.clientHeight);
+
+    return { x: Math.floor(left - rect.left), y: Math.floor(top - rect.top), width: Math.max(0, Math.ceil(right - left)), height: Math.max(0, Math.ceil(bottom - top)) };
+}
+
+function drawVisible() {
+    const source = state.pageImages[state.page]?.canvas;
+    const page = state.result && state.result.pages[state.page];
+    if (!source || !page) {
+        return;
+    }
+
+    const canvas = $('#page-canvas');
+    const area = visibleArea();
+    const dpr = window.devicePixelRatio || 1;
+    const zoom = state.zoom;
+    canvas.style.left = area.x + 'px';
+    canvas.style.top = area.y + 'px';
+    canvas.style.width = area.width + 'px';
+    canvas.style.height = area.height + 'px';
+    canvas.width = Math.round(area.width * dpr);
+    canvas.height = Math.round(area.height * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = zoom < 1;
+    ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, -area.x * dpr, -area.y * dpr);
+    ctx.drawImage(source, 0, 0);
+    if (state.view.outlines) {
+        ctx.setTransform(dpr, 0, 0, dpr, -area.x * dpr, -area.y * dpr);
+        drawOutlines(ctx, page, zoom, area);
+    }
+}
+
+let drawQueued = false;
+
+function queueDraw() {
+    if (drawQueued) {
+        return;
+    }
+
+    drawQueued = true;
+    requestAnimationFrame(() => {
+        drawQueued = false;
+        drawVisible();
+    });
+}
+
+function drawOutlines(ctx, page, zoom, area) {
+    ctx.strokeStyle = 'rgba(240, 166, 60, 0.75)';
     ctx.lineWidth = 1;
     for (const frame of page.frames) {
         const { width, height } = frame.prep.trim;
-        ctx.strokeRect(Math.round(frame.x * zoom) + 0.5, Math.round(frame.y * zoom) + 0.5, Math.round(width * zoom) - 1, Math.round(height * zoom) - 1);
+        const x = Math.round(frame.x * zoom);
+        const y = Math.round(frame.y * zoom);
+        const w = Math.round(width * zoom);
+        const h = Math.round(height * zoom);
+        // off screen
+        if (x > area.x + area.width || y > area.y + area.height || x + w < area.x || y + h < area.y) {
+            continue;
+        }
+
+        ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
     }
 }
 
@@ -361,9 +484,9 @@ function frameAt(event) {
     if (!page) {
         return null;
     }
-    const rect = $('#page-canvas').getBoundingClientRect();
-    const x = (event.clientX - rect.left) * (page.width / rect.width);
-    const y = (event.clientY - rect.top) * (page.height / rect.height);
+    const rect = $('#canvas-wrap').getBoundingClientRect();
+    const x = (event.clientX - rect.left) / state.zoom;
+    const y = (event.clientY - rect.top) / state.zoom;
 
     return page.frames.find((frame) => x >= frame.x && y >= frame.y && x < frame.x + frame.prep.trim.width && y < frame.y + frame.prep.trim.height) || null;
 }
@@ -375,7 +498,7 @@ function placeBox(frame) {
     if (box.hidden) {
         return;
     }
-    const scale = $('#page-canvas').width / page.width;
+    const scale = state.zoom;
     box.style.left = frame.x * scale + 'px';
     box.style.top = frame.y * scale + 'px';
     box.style.width = frame.prep.trim.width * scale + 'px';
@@ -433,6 +556,10 @@ function onCanvasClick(event) {
 function update(key, value) {
     state.settings = { ...state.settings, [key]: value };
     store.set(SETTINGS_KEY, state.settings);
+    if(key === 'format') {
+        renderSettings();
+    }
+
     repack();
 }
 
@@ -451,6 +578,12 @@ const CONTROLS = {
     text(field) {
         const input = h('input', { type: 'text', value: state.settings[field.key], spellcheck: 'false' });
         input.addEventListener('change', () => update(field.key, input.value.trim().replace(/[^\w.-]+/g, '_') || DEFAULTS[field.key]));
+
+        return input;
+    },
+    path(field) {
+        const input = h('input', { type: 'text', value: state.settings[field.key], spellcheck: 'false', placeholder: field.placeholder });
+        input.addEventListener('change', () => update(field.key, input.value.trim()));
 
         return input;
     },
@@ -491,12 +624,16 @@ const GROUPS = [
     { title: 'Sprites', fields: [
         { key: 'scale', label: 'Scale', type: 'select', numeric: true, options: [[1, '100%'], [0.75, '75%'], [0.5, '50%'], [0.25, '25%']] },
         { key: 'threshold', label: 'Alpha cut-off', type: 'number', min: 0, max: 254 },
+        { key: 'pivot', label: 'Pivot point', type: 'select', options: Object.entries(PIVOTS).map(([key, pivot]) => [key, pivot.label]) },
     ], toggles: [
         ['trim', 'Trim transparent edges', 'Phaser puts the offsets back, so trimmed sprites still line up'],
         ['dedupe', 'Store identical sprites once'],
         ['keepFolders', 'Keep folder names (hero/run_01)'],
         ['stripExtension', 'Drop file extensions from names'],
     ] },
+    { title: 'Linked folder', fields: [
+        { key: 'source', label: 'Folder', type: 'path', placeholder: '/home/you/game/art' },
+    ], hint: 'Optional. The atlas follows this folder: new, edited and deleted images show up by themselves. Without one, the project\'s own sprites/ folder is watched.' },
 ];
 
 function section(title, ...body) {
@@ -518,8 +655,8 @@ function renderSettings() {
         group.hint ? h('p', { class: 'hint' }, group.hint) : null));
     const code = h('pre', { class: 'code', id: 'loader-code' });
     const copy = h('button', { class: 'button', onclick: () => navigator.clipboard.writeText(code.textContent).then(() => setStatus('Copied the Phaser code')) }, 'Copy');
-    $('#settings').replaceChildren(...groups, section('Phaser code', code,
-        h('div', { class: 'code-tools' }, copy, h('span', { class: 'hint', style: 'margin: 0' }, 'Files go in assets/'))));
+    $('#settings').replaceChildren(...groups, section(codeTitle(state.settings), code,
+        h('div', { class: 'code-tools' }, copy)));
 }
 
 function imageBytes(image) {
@@ -560,8 +697,16 @@ async function downloadImage() {
 }
 
 function downloadData() {
-    for (const file of dataFiles(state.result.pages, state.settings)) {
-        save(new Blob([file.text], { type: 'application/json' }), file.name);
+    const files = dataFiles(state.result.pages, state.settings);
+    // godot writes a file per sprite, nobody wants 200 downloads
+    if(files.length > 3) {
+        const encoder = new TextEncoder();
+        save(zip(files.map((file) => ({ name: file.name, data: encoder.encode(file.text) }))), `${state.settings.name}-data.zip`);
+        return;
+    }
+
+    for (const file of files) {
+        save(new Blob([file.text], { type: 'text/plain' }), file.name);
     }
 }
 
@@ -601,8 +746,9 @@ function summary() {
 async function uploadSprites(id) {
     const pending = state.sprites.filter((sprite) => state.uploaded.get(sprite.path) !== sprite.id);
     await Promise.all(pending.map(async (sprite) => {
-        await putFile(id, 'sprites', sprite.path, sprite.blob);
+        const res = await putFile(id, 'sprites', sprite.path, sprite.blob);
         state.uploaded.set(sprite.path, sprite.id);
+        state.stamps.set(sprite.path, res.stamp);
     }));
 }
 
@@ -617,8 +763,11 @@ async function writeProject() {
         renderProjectName();
     }
     const { id, name, created } = state.project;
+    const removed = [...state.removed];
     await uploadSprites(id);
     await saveProject(id, { name, created, settings: state.settings, summary: summary(), sprites: state.sprites.map((sprite) => sprite.path), thumb: thumbnail() });
+    // the server has deleted those files now, so the watcher can stop ignoring the paths
+    removed.forEach((rel) => state.removed.delete(rel));
     store.set(LAST_KEY, { id });
 }
 
@@ -647,9 +796,12 @@ async function openProject(id) {
     const loaded = await Promise.all(project.sprites.map((rel) => fetchSprite(id, rel).then((blob) => loadSprite(blob, rel)).catch(() => null)));
     state.sprites = loaded.filter(Boolean);
     state.uploaded = new Map(state.sprites.map((sprite) => [sprite.path, sprite.id]));
+    state.stamps = new Map();
+    state.removed = new Set();
+    state.sourceError = '';
     state.loading = false;
     store.set(LAST_KEY, { id });
-    runPack();
+    await runPack();
     const missing = project.sprites.length - state.sprites.length;
     if (missing) {
         setStatus(`${missing} sprite file(s) missing from ${project.folder}/sprites`, true);
@@ -662,7 +814,10 @@ async function newProject() {
     state.sprites = [];
     state.selected = null;
     state.fitted = false;
+    state.settings = { ...state.settings, source: '' };
+    store.set(SETTINGS_KEY, state.settings);
     store.set(LAST_KEY, {});
+    renderSettings();
     renderProjectName();
     closeProjects();
     runPack();
@@ -863,6 +1018,8 @@ function bindView() {
     canvas.addEventListener('mousemove', onHover);
     canvas.addEventListener('mouseleave', () => showSelected());
     canvas.addEventListener('click', onCanvasClick);
+    $('#viewport').addEventListener('scroll', queueDraw, { passive: true });
+    window.addEventListener('resize', queueDraw);
     $('#viewport').addEventListener('wheel', (event) => {
         if (!event.ctrlKey && !event.metaKey) {
             return;
@@ -895,6 +1052,7 @@ function bindButtons() {
         '#add-files': () => $('#file-input').click(),
         '#add-folder': () => $('#folder-input').click(),
         '#clear': () => {
+            forget(state.sprites);
             state.sprites = [];
             state.selected = null;
             repack();
@@ -952,6 +1110,97 @@ function bindKeys() {
     });
 }
 
+// --- watching the sprites folder ---
+
+function diskChanges(files) {
+    const onDisk = new Map(files);
+    const byPath = new Map(state.sprites.map((sprite) => [sprite.path, sprite]));
+    const changed = files.filter(([rel, stamp]) => {
+        if(state.removed.has(rel)) {
+            return false;
+        }
+
+        const known = state.stamps.get(rel);
+        if(byPath.has(rel) && !known) {
+            state.stamps.set(rel, stamp);
+            return false;
+        }
+
+        return !byPath.has(rel) || known !== stamp;
+    });
+    // only sprites we know made it to disk, a fresh drop might still be uploading
+    const gone = state.sprites.filter((sprite) => state.stamps.has(sprite.path) && !onDisk.has(sprite.path));
+
+    return { changed, gone };
+}
+
+function applyDisk(fresh, gone) {
+    const touched = new Set([...fresh.map(({ sprite }) => sprite.path), ...gone.map((sprite) => sprite.path)]);
+    const selected = state.sprites.find((sprite) => sprite.id === state.selected);
+    state.sprites = [...state.sprites.filter((sprite) => !touched.has(sprite.path)), ...fresh.map(({ sprite }) => sprite)];
+    state.sprites.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+    for(const { sprite, stamp } of fresh) {
+        state.uploaded.set(sprite.path, sprite.id);
+        state.stamps.set(sprite.path, stamp);
+    }
+
+    for(const sprite of gone) {
+        state.uploaded.delete(sprite.path);
+        state.stamps.delete(sprite.path);
+    }
+
+    const again = selected && state.sprites.find((sprite) => sprite.path === selected.path);
+    state.selected = again ? again.id : null;
+
+    return runPack();
+}
+
+function showSourceError(error) {
+    if(error === state.sourceError) {
+        return;
+    }
+
+    state.sourceError = error;
+    if(error) {
+        setStatus(`Linked folder: ${error}`, true);
+    }
+}
+
+async function checkDisk() {
+    if(!state.project || state.loading || document.hidden) {
+        return;
+    }
+
+    const id = state.project.id;
+    const disk = await watchProject(id);
+    if(!state.project || state.project.id !== id || state.loading) {
+        return;
+    }
+
+    showSourceError(disk.error);
+    const { changed, gone } = diskChanges(disk.files);
+    if(!changed.length && !gone.length) {
+        return;
+    }
+
+    const loaded = await Promise.all(changed.map(([rel, stamp]) => fetchSprite(id, rel)
+        .then((blob) => loadSprite(blob, rel))
+        .then((sprite) => ({ sprite, stamp }))
+        .catch(() => null)));
+    if(!state.project || state.project.id !== id) {
+        return;
+    }
+
+    const fresh = loaded.filter(Boolean);
+    await applyDisk(fresh, gone);
+    setStatus(`Picked up ${fresh.length + gone.length} change${fresh.length + gone.length === 1 ? '' : 's'} from the sprites folder`);
+}
+
+function watchDisk() {
+    const tick = () => serial(checkDisk).catch(() => {}).finally(() => setTimeout(tick, WATCH_MS));
+    setTimeout(tick, WATCH_MS);
+}
+
 renderSettings();
 bindView();
 bindDrop();
@@ -961,4 +1210,5 @@ bindProjects();
 renderProjectName();
 renderAll();
 reopenLast();
+watchDisk();
 window.atlasPacker = { state, addFiles, findSequences, saveNow, openProject };

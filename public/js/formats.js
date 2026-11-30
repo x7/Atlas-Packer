@@ -1,0 +1,285 @@
+import { APP, imageName, pageEntries, findSequences } from './atlas.js';
+
+function json(value, settings) {
+    return JSON.stringify(value, null, settings.prettyJson ? 2 : 0);
+}
+
+function numbered(settings, idx, count, ext) {
+    return count > 1 ? `${settings.name}${idx}.${ext}` : `${settings.name}.${ext}`;
+}
+
+function allNames(pages) {
+    return pages.flatMap((page) => page.frames.flatMap((frame) => frame.names));
+}
+
+function animKey(seq, fallback) {
+    return seq.prefix.replace(/[_\-/. ]+$/, '') || fallback;
+}
+
+function toHash(entries) {
+    return Object.fromEntries(entries.map(({ filename, ...rest }) => [filename, rest]));
+}
+
+function pageMeta(settings, page, idx, count) {
+    return { ...APP, image: imageName(settings, idx, count), format: 'RGBA8888', size: { w: page.width, h: page.height }, scale: String(settings.scale) };
+}
+
+// --- phaser ---
+
+function phaserFiles(pages, settings) {
+    const count = pages.length;
+    if(settings.format === 'phaser3') {
+        const textures = pages.map((page, idx) => ({
+            image: imageName(settings, idx, count), format: 'RGBA8888', size: { w: page.width, h: page.height }, scale: settings.scale,
+            frames: pageEntries(page, settings),
+        }));
+
+        return [{ name: `${settings.name}.json`, text: json({ textures, meta: APP }, settings) }];
+    }
+
+    return pages.map((page, idx) => {
+        const entries = pageEntries(page, settings);
+        const frames = settings.format === 'hash' ? toHash(entries) : entries;
+
+        return { name: numbered(settings, idx, count, 'json'), text: json({ frames, meta: pageMeta(settings, page, idx, count) }, settings) };
+    });
+}
+
+function phaserAnim(key, seq) {
+    const frames = `this.anims.generateFrameNames('${key}', { prefix: '${seq.prefix}', start: ${seq.start}, end: ${seq.end}, zeroPad: ${seq.pad}${seq.suffix ? `, suffix: '${seq.suffix}'` : ''} })`;
+
+    return `this.anims.create({ key: '${animKey(seq, key)}', frames: ${frames}, frameRate: 12, repeat: -1 });`;
+}
+
+function phaserCode(pages, settings) {
+    const key = settings.name;
+    const count = pages.length;
+    const lines = ['// preload()'];
+    if(settings.format === 'phaser3') {
+        lines.push(`this.load.multiatlas('${key}', 'assets/${key}.json', 'assets/');`);
+    }
+
+    if(settings.format !== 'phaser3') {
+        lines.push(...pages.map((page, idx) => `this.load.atlas('${count > 1 ? key + idx : key}', 'assets/${imageName(settings, idx, count)}', 'assets/${numbered(settings, idx, count, 'json')}');`));
+    }
+
+    const sequences = findSequences(allNames(pages));
+    if(sequences.length && (settings.format === 'phaser3' || count === 1)) {
+        lines.push('', '// create()', ...sequences.map((seq) => phaserAnim(key, seq)));
+    }
+
+    return lines.join('\n');
+}
+
+// --- pixi: json hash plus animations, extra pages linked through related_multi_packs ---
+
+function pixiFiles(pages, settings) {
+    const count = pages.length;
+    const sequences = findSequences(allNames(pages));
+
+    return pages.map((page, idx) => {
+        const entries = pageEntries(page, settings).map(({ pivot, ...rest }) => (pivot ? { ...rest, anchor: pivot } : rest));
+        const here = new Set(entries.map((entry) => entry.filename));
+        const animations = Object.fromEntries(sequences
+            .filter((seq) => seq.names.every((name) => here.has(name)))
+            .map((seq) => [animKey(seq, settings.name), seq.names]));
+        const meta = pageMeta(settings, page, idx, count);
+        if(idx === 0 && count > 1) {
+            meta.related_multi_packs = pages.slice(1).map((_, rest) => numbered(settings, rest + 1, count, 'json'));
+        }
+
+        return { name: numbered(settings, idx, count, 'json'), text: json({ frames: toHash(entries), animations, meta }, settings) };
+    });
+}
+
+function pixiCode(pages, settings) {
+    const sequences = findSequences(allNames(pages));
+    const first = allNames(pages)[0];
+    const lines = [
+        "import { Assets, Sprite, AnimatedSprite } from 'pixi.js';",
+        '',
+        `const sheet = await Assets.load('assets/${numbered(settings, 0, pages.length, 'json')}');`,
+        `const sprite = new Sprite(sheet.textures['${first}']);`,
+    ];
+    if(sequences.length) {
+        lines.push(`const anim = new AnimatedSprite(sheet.animations['${animKey(sequences[0], settings.name)}']);`, 'anim.play();');
+    }
+
+    return lines.join('\n');
+}
+
+// --- spine / libgdx .atlas text, offsets are measured from the bottom left ---
+
+function spineFiles(pages, settings) {
+    const count = pages.length;
+    const lines = [];
+    pages.forEach((page, idx) => {
+        lines.push(...(idx ? [''] : []), imageName(settings, idx, count), `size: ${page.width}, ${page.height}`, 'format: RGBA8888', 'filter: Linear, Linear', 'repeat: none');
+        for(const entry of pageEntries(page, settings)) {
+            const { frame, spriteSourceSize: trim, sourceSize: orig } = entry;
+            lines.push(entry.filename, '  rotate: false', `  xy: ${frame.x}, ${frame.y}`, `  size: ${frame.w}, ${frame.h}`,
+                `  orig: ${orig.w}, ${orig.h}`, `  offset: ${trim.x}, ${orig.h - trim.y - trim.h}`, '  index: -1');
+        }
+    });
+
+    return [{ name: `${settings.name}.atlas`, text: lines.join('\n') + '\n' }];
+}
+
+function spineCode(pages, settings) {
+    return [
+        `// Spine: put ${settings.name}.atlas next to your skeleton and the page images`,
+        `// libGDX:`,
+        `TextureAtlas atlas = new TextureAtlas(Gdx.files.internal("${settings.name}.atlas"));`,
+        `Sprite sprite = atlas.createSprite("${allNames(pages)[0]}");`,
+    ].join('\n');
+}
+
+// --- godot 4: one AtlasTexture .tres per sprite, the texture path is relative so the folder can go anywhere ---
+
+function godotTres(entry, image) {
+    const { frame, spriteSourceSize: trim, sourceSize: orig } = entry;
+    const up = '../'.repeat(entry.filename.split('/').length);
+
+    return [
+        '[gd_resource type="AtlasTexture" load_steps=2 format=3]',
+        '',
+        `[ext_resource type="Texture2D" path="${up}${image}" id="1"]`,
+        '',
+        '[resource]',
+        'atlas = ExtResource("1")',
+        `region = Rect2(${frame.x}, ${frame.y}, ${frame.w}, ${frame.h})`,
+        `margin = Rect2(${trim.x}, ${trim.y}, ${orig.w - frame.w}, ${orig.h - frame.h})`,
+        '',
+    ].join('\n');
+}
+
+function godotFiles(pages, settings) {
+    const count = pages.length;
+
+    return pages.flatMap((page, idx) => pageEntries(page, settings).map((entry) => ({
+        name: `${settings.name}/${entry.filename}.tres`,
+        text: godotTres(entry, imageName(settings, idx, count)),
+    })));
+}
+
+function godotCode(pages, settings) {
+    return [
+        `# Copy the images and the ${settings.name}/ folder into your project, e.g. res://art/`,
+        `$Sprite2D.texture = load("res://art/${settings.name}/${allNames(pages)[0]}.tres")`,
+    ].join('\n');
+}
+
+// --- unity: TexturePacker's .tpsheet, read by the free TexturePacker Importer. y runs bottom up ---
+
+function round(value) {
+    return String(Math.round(value * 1e6) / 1e6);
+}
+
+function unityName(name) {
+    return name.replace(/%/g, '%25').replace(/#/g, '%23').replace(/:/g, '%3A').replace(/;/g, '%3B').replace(/[\\/]/g, '-');
+}
+
+function unityLine(entry, page) {
+    const { frame, spriteSourceSize: trim, sourceSize: orig } = entry;
+    const pivot = entry.pivot || { x: 0.5, y: 0.5 };
+    // pivot is relative to the trimmed rect in unity
+    const px = (pivot.x * orig.w - trim.x) / frame.w;
+    const py = ((1 - pivot.y) * orig.h - (orig.h - trim.y - trim.h)) / frame.h;
+
+    return `${unityName(entry.filename)};${frame.x};${page.height - frame.y - frame.h};${frame.w};${frame.h}; ${round(px)};${round(py)}; 0;0;0;0`;
+}
+
+function unityFiles(pages, settings) {
+    const count = pages.length;
+
+    return pages.map((page, idx) => {
+        const image = imageName(settings, idx, count);
+        const head = [
+            '#',
+            '# Sprite sheet data for Unity.',
+            '#',
+            '# To import these sprites into your Unity project, download "TexturePackerImporter":',
+            '# https://assetstore.unity.com/packages/tools/sprite-management/texturepacker-importer-16641',
+            '#',
+            `# created with ${APP.app} v${APP.version}`,
+            '#',
+            ':format=40300',
+            `:texture=${image}`,
+            `:size=${page.width}x${page.height}`,
+            ':pivotpoints=enabled',
+            ':borders=disabled',
+            '',
+        ];
+
+        return { name: image.replace(/\.\w+$/, '.tpsheet'), text: [...head, ...pageEntries(page, settings).map((entry) => unityLine(entry, page))].join('\n') + '\n' };
+    });
+}
+
+function unityCode(pages, settings) {
+    return [
+        '// Needs the free TexturePacker Importer from the Unity Asset Store',
+        `// Drop the .tpsheet and image files into Assets/, the sprites show up under ${imageName(settings, 0, pages.length)}`,
+    ].join('\n');
+}
+
+// --- css: trimmed space goes into margins so the element keeps the original size ---
+
+function cssClass(settings, name) {
+    return `${settings.name}-${name.replace(/[^\w-]+/g, '-')}`;
+}
+
+function offset(value) {
+    return value ? `-${value}px` : '0';
+}
+
+function cssRule(settings, entry, image) {
+    const { frame, spriteSourceSize: trim, sourceSize: orig } = entry;
+    const margin = [trim.y, orig.w - trim.x - frame.w, orig.h - trim.y - frame.h, trim.x].map((value) => (value ? value + 'px' : '0')).join(' ');
+
+    return `.${cssClass(settings, entry.filename)} { background-image: url(${image}); background-position: ${offset(frame.x)} ${offset(frame.y)}; width: ${frame.w}px; height: ${frame.h}px; margin: ${margin}; }`;
+}
+
+function cssFiles(pages, settings) {
+    const count = pages.length;
+    const rules = pages.flatMap((page, idx) => pageEntries(page, settings).map((entry) => cssRule(settings, entry, imageName(settings, idx, count))));
+    const head = [`/* ${APP.app}: use class="${settings.name} ${cssClass(settings, 'name')}" */`, `.${settings.name} { display: inline-block; background-repeat: no-repeat; }`];
+
+    return [{ name: `${settings.name}.css`, text: [...head, ...rules].join('\n') + '\n' }];
+}
+
+function cssCode(pages, settings) {
+    return [
+        `<link rel="stylesheet" href="${settings.name}.css">`,
+        '',
+        `<span class="${settings.name} ${cssClass(settings, allNames(pages)[0])}"></span>`,
+    ].join('\n');
+}
+
+const PHASER = { files: phaserFiles, code: phaserCode, title: 'Phaser code' };
+
+export const FORMATS = {
+    phaser3: { label: 'Phaser 3 (multiatlas)', ...PHASER },
+    hash: { label: 'JSON Hash (TexturePacker)', ...PHASER },
+    array: { label: 'JSON Array (TexturePacker)', ...PHASER },
+    pixi: { label: 'Pixi.js', files: pixiFiles, code: pixiCode, title: 'Pixi code' },
+    spine: { label: 'Spine / libGDX (.atlas)', files: spineFiles, code: spineCode, title: 'Usage' },
+    godot: { label: 'Godot 4 (.tres)', files: godotFiles, code: godotCode, title: 'Godot code' },
+    unity: { label: 'Unity (.tpsheet)', files: unityFiles, code: unityCode, title: 'Usage' },
+    css: { label: 'CSS sprites', files: cssFiles, code: cssCode, title: 'HTML' },
+};
+
+function format(settings) {
+    return FORMATS[settings.format] || FORMATS.phaser3;
+}
+
+export function dataFiles(pages, settings) {
+    return format(settings).files(pages, settings);
+}
+
+export function loaderCode(pages, settings) {
+    return format(settings).code(pages, settings);
+}
+
+export function codeTitle(settings) {
+    return format(settings).title;
+}

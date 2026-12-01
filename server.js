@@ -281,8 +281,21 @@ function serveFile(response, file) {
     fs.createReadStream(file).pipe(response);
 }
 
+function decodePath(url) {
+    try {
+        return decodeURIComponent(new URL(url, 'http://localhost').pathname);
+    } catch {
+        return null;
+    }
+}
+
 const server = http.createServer((request, response) => {
-    const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    const pathname = decodePath(request.url);
+    if(pathname === null) {
+        fail(response, 400, 'bad url');
+        return;
+    }
+
     if (pathname.startsWith('/api/projects')) {
         api(request, response, pathname).catch((error) => fail(response, 500, error.message));
         return;

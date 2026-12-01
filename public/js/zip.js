@@ -16,6 +16,10 @@ export function crc32(bytes) {
     return (crc ^ 0xffffffff) >>> 0;
 }
 
+const UTF8_NAMES = 0x0800;
+const MADE_ON_UNIX = (3 << 8) | 20;
+const FILE_MODE = (0o100644 << 16) >>> 0;
+
 function header(size) {
     const buf = new DataView(new ArrayBuffer(size));
     let pos = 0;
@@ -41,12 +45,12 @@ export function zip(files) {
         const name = encoder.encode(file.name);
         const crc = crc32(file.data);
         const local = header(30);
-        [[4, 0x04034b50], [2, 20], [2, 0], [2, 0], [2, 0], [2, 0x21], [4, crc], [4, file.data.length], [4, file.data.length], [2, name.length], [2, 0]]
+        [[4, 0x04034b50], [2, 20], [2, UTF8_NAMES], [2, 0], [2, 0], [2, 0x21], [4, crc], [4, file.data.length], [4, file.data.length], [2, name.length], [2, 0]]
             .forEach(([bytes, value]) => local.write(bytes, value));
         parts.push(local.buf, name, file.data);
         const entry = header(46);
-        [[4, 0x02014b50], [2, 20], [2, 20], [2, 0], [2, 0], [2, 0], [2, 0x21], [4, crc], [4, file.data.length], [4, file.data.length],
-            [2, name.length], [2, 0], [2, 0], [2, 0], [2, 0], [4, 0], [4, offset]].forEach(([bytes, value]) => entry.write(bytes, value));
+        [[4, 0x02014b50], [2, MADE_ON_UNIX], [2, 20], [2, UTF8_NAMES], [2, 0], [2, 0], [2, 0x21], [4, crc], [4, file.data.length], [4, file.data.length],
+            [2, name.length], [2, 0], [2, 0], [2, 0], [2, 0], [4, FILE_MODE], [4, offset]].forEach(([bytes, value]) => entry.write(bytes, value));
         central.push(entry.buf, name);
         offset += 30 + name.length + file.data.length;
     }

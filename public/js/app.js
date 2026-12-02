@@ -15,7 +15,7 @@ const DEFAULTS = {
     name: 'atlas', format: 'phaser3', imageType: 'png', prettyJson: false,
     maxWidth: 2048, maxHeight: 2048, pot: false, square: false,
     heuristic: 'auto', padding: 2, border: 0, extrude: 0,
-    scale: 1, trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', source: '',
+    scale: 1, trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, source: '',
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -154,34 +154,57 @@ let packer = null;
 let packId = 0;
 const waiting = new Map();
 
+let workerFailed = false;
+
+function packOnPage(rects, settings) {
+    try {
+        return { pages: packRects(rects, settings) };
+    } catch(error) {
+        return { error: error.message };
+    }
+}
+
+// a worker that can't load only says so later through onerror, finish whatever was waiting on it here
+function dropWorker() {
+    workerFailed = true;
+    packer.terminate();
+    packer = null;
+    for(const [id, job] of waiting) {
+        waiting.delete(id);
+        job.resolve(packOnPage(job.rects, job.settings));
+    }
+}
+
 function packInWorker(rects, settings) {
     if(!packer) {
         packer = new Worker(new URL('./pack-worker.js', import.meta.url), { type: 'module' });
+        packer.onerror = dropWorker;
         packer.onmessage = ({ data }) => {
-            const done = waiting.get(data.id);
+            const job = waiting.get(data.id);
             waiting.delete(data.id);
-            if(done) {
-                done(data);
+            if(job) {
+                job.resolve(data);
             }
         };
     }
 
     const id = ++packId;
-    packer.postMessage({ id, rects: rects.map(({ width, height }) => ({ width, height })), settings });
+    const plain = rects.map(({ width, height }) => ({ width, height }));
+    packer.postMessage({ id, rects: plain, settings });
 
-    return new Promise((resolve) => waiting.set(id, resolve));
+    return new Promise((resolve) => waiting.set(id, { resolve, rects: plain, settings }));
 }
 
 // no worker when opened from file:// or a very old browser, pack on the page instead
 async function packRectsAsync(rects, settings) {
+    if(workerFailed) {
+        return packOnPage(rects, settings);
+    }
+
     try {
         return await packInWorker(rects, settings);
-    } catch (error) {
-        try {
-            return { pages: packRects(rects, settings) };
-        } catch (err) {
-            return { error: err.message };
-        }
+    } catch(error) {
+        return packOnPage(rects, settings);
     }
 }
 
@@ -292,25 +315,39 @@ function spriteRow(sprite, frameOf) {
         h('button', { class: 'remove', title: 'Remove (Del)', onclick: remove }, '×'));
 }
 
-let frameCache = { result: undefined, map: null };
+// hover and the animation preview ask for these all the time, so build them once per pack
+function perResult(build) {
+    let cache = { result: undefined, value: null };
 
-// hover asks for this on every mouse move, so build it once per pack
-function framesBySprite() {
-    if (frameCache.result === state.result) {
-        return frameCache.map;
-    }
-
-    const ret = new Map();
-    frameCache = { result: state.result, map: ret };
-    const pages = state.result ? state.result.pages : [];
-    pages.forEach((page, pageIdx) => {
-        for (const frame of page.frames) {
-            frame.ids.forEach((id) => ret.set(id, { ...frame, page: pageIdx }));
+    return () => {
+        if(cache.result !== state.result) {
+            cache = { result: state.result, value: build() };
         }
-    });
+
+        return cache.value;
+    };
+}
+
+function eachFrame(run) {
+    const pages = state.result ? state.result.pages : [];
+    pages.forEach((page, pageIdx) => page.frames.forEach((frame) => run(frame, pageIdx)));
+}
+
+const framesBySprite = perResult(() => {
+    const ret = new Map();
+    eachFrame((frame, page) => frame.ids.forEach((id) => ret.set(id, { ...frame, page })));
 
     return ret;
-}
+});
+
+const framesByName = perResult(() => {
+    const ret = new Map();
+    eachFrame((frame, page) => frame.members.forEach((member) => ret.set(member.name, { page, x: frame.x, y: frame.y, prep: member.prep })));
+
+    return ret;
+});
+
+const animSequences = perResult(() => findSequences([...framesByName().keys()]));
 
 function renderList() {
     const filter = $('#search').value.trim().toLowerCase();
@@ -471,6 +508,7 @@ function renderStatus() {
 }
 
 function renderAll() {
+    renderAnimations();
     renderStats();
     renderList();
     renderTabs();
@@ -628,6 +666,7 @@ const GROUPS = [
     ], toggles: [
         ['trim', 'Trim transparent edges', 'Phaser puts the offsets back, so trimmed sprites still line up'],
         ['dedupe', 'Store identical sprites once'],
+        ['bleed', 'Reduce border artifacts', 'Clear pixels around each sprite take its edge colour, so smoothed or scaled sprites don\'t get dark outlines'],
         ['keepFolders', 'Keep folder names (hero/run_01)'],
         ['stripExtension', 'Drop file extensions from names'],
     ] },
@@ -648,15 +687,113 @@ function section(title, ...body) {
     return node;
 }
 
+function fieldRow(label, control) {
+    return h('div', { class: 'field' }, h('label', {}, label), control);
+}
+
+// --- animation preview: numbered frames like run_01, run_02 play in the settings panel ---
+
+const anim = { key: '', timer: null };
+
+function seqKey(seq) {
+    return seq.prefix + '|' + seq.suffix;
+}
+
+function seqLabel(seq) {
+    return `${seq.prefix.replace(/[_\-/. ]+$/, '') || 'frames'}${seq.suffix} (${seq.count})`;
+}
+
+function drawAnimFrame(canvas, seq, idx) {
+    const lookup = framesByName();
+    const frames = seq.names.map((name) => lookup.get(name)).filter(Boolean);
+    const frame = frames[idx % frames.length];
+    if(!frame) {
+        return;
+    }
+
+    const width = Math.max(...frames.map((item) => item.prep.sourceW));
+    const height = Math.max(...frames.map((item) => item.prep.sourceH));
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(canvas.clientWidth * dpr);
+    canvas.height = Math.round(canvas.clientHeight * dpr);
+    const fit = Math.min(canvas.width / width, canvas.height / height, 4 * dpr);
+    // whole steps when blowing pixel art up, so it stays crisp
+    const ratio = fit >= 1 ? Math.floor(fit) : fit;
+    const left = Math.round((canvas.width - width * ratio) / 2);
+    const top = Math.round((canvas.height - height * ratio) / 2);
+    const { trim } = frame.prep;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = ratio < 1;
+    ctx.drawImage(state.pageImages[frame.page].canvas, frame.x, frame.y, trim.width, trim.height,
+        left + trim.x * ratio, top + trim.y * ratio, trim.width * ratio, trim.height * ratio);
+}
+
+function playAnimation() {
+    clearTimeout(anim.timer);
+    const canvas = $('#anim-canvas');
+    const seq = animSequences().find((item) => seqKey(item) === anim.key);
+    if(!canvas || !seq) {
+        return;
+    }
+
+    const step = 1000 / (state.settings.animFps || 12);
+    drawAnimFrame(canvas, seq, Math.floor(performance.now() / step));
+    anim.timer = setTimeout(playAnimation, step);
+}
+
+function renderAnimations() {
+    const select = $('#anim-select');
+    if(!select) {
+        return;
+    }
+
+    const list = animSequences();
+    $('#anim-box').hidden = !list.length;
+    $('#anim-empty').hidden = list.length > 0;
+    if(!list.some((seq) => seqKey(seq) === anim.key)) {
+        anim.key = list.length ? seqKey(list[0]) : '';
+    }
+
+    select.replaceChildren(...list.map((seq) => h('option', { value: seqKey(seq) }, seqLabel(seq))));
+    select.value = anim.key;
+    playAnimation();
+}
+
+function setAnimFps(input) {
+    const fps = Math.max(1, Math.min(60, Math.round(Number(input.value) || 12)));
+    input.value = fps;
+    // the preview and the exported anims code both use it, nothing needs packing again
+    state.settings = { ...state.settings, animFps: fps };
+    store.set(SETTINGS_KEY, state.settings);
+    renderSettingsCode();
+    scheduleSave();
+    playAnimation();
+}
+
+function animSection() {
+    const select = h('select', { id: 'anim-select' });
+    select.addEventListener('change', () => {
+        anim.key = select.value;
+        playAnimation();
+    });
+    const fps = h('input', { type: 'number', min: 1, max: 60, value: state.settings.animFps || 12 });
+    fps.addEventListener('change', () => setAnimFps(fps));
+
+    return section('Animation preview',
+        h('div', { class: 'anim-box', id: 'anim-box' }, fieldRow('Animation', select), fieldRow('Frame rate', fps), h('canvas', { class: 'anim-canvas', id: 'anim-canvas' })),
+        h('p', { class: 'hint', id: 'anim-empty' }, 'Numbered sprites like run_01, run_02 show up here, ready to play.'));
+}
+
 function renderSettings() {
     const groups = GROUPS.map((group) => section(group.title,
-        group.fields.map((field) => h('div', { class: 'field' }, h('label', {}, field.label), CONTROLS[field.type](field))),
+        group.fields.map((field) => fieldRow(field.label, CONTROLS[field.type](field))),
         group.toggles ? h('div', { class: 'toggles' }, group.toggles.map(([key, label, title]) => toggle(key, label, title))) : null,
         group.hint ? h('p', { class: 'hint' }, group.hint) : null));
     const code = h('pre', { class: 'code', id: 'loader-code' });
     const copy = h('button', { class: 'button', onclick: () => navigator.clipboard.writeText(code.textContent).then(() => setStatus('Copied the Phaser code')) }, 'Copy');
-    $('#settings').replaceChildren(...groups, section(codeTitle(state.settings), code,
+    $('#settings').replaceChildren(...groups, animSection(), section(codeTitle(state.settings), code,
         h('div', { class: 'code-tools' }, copy)));
+    renderAnimations();
 }
 
 function imageBytes(image) {
@@ -1086,6 +1223,7 @@ function bindKeys() {
             renderPreview();
         },
         Delete: () => state.selected && removeSprite(state.selected),
+        Backspace: () => state.selected && removeSprite(state.selected),
         t: toggleTheme,
     };
     const ctrlKeys = {
@@ -1103,6 +1241,12 @@ function bindKeys() {
         if (/^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName) || event.ctrlKey || event.metaKey) {
             return;
         }
+
+        // the projects list is open on top, don't delete sprites behind it
+        if($('#projects').open) {
+            return;
+        }
+
         if (keys[event.key]) {
             event.preventDefault();
             keys[event.key]();

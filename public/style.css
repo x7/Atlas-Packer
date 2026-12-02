@@ -297,6 +297,9 @@ button, input, select { font: inherit; color: inherit; }
     border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--code-bg);
     font: 11px/1.6 var(--mono); white-space: pre; user-select: text;
 }
+.anim-box { display: flex; flex-direction: column; gap: 10px; }
+.anim-box[hidden] { display: none; }
+.anim-canvas { width: 100%; height: 180px; border-radius: 6px; background: conic-gradient(var(--check-a) 25%, var(--check-b) 0 50%, var(--check-a) 0 75%, var(--check-b) 0) 0 0 / 16px 16px; }
 .code-tools { display: flex; align-items: center; gap: 10px; }
 
 @media (max-width: 980px) {

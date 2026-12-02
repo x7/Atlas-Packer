@@ -69,6 +69,56 @@ export function stretch(src, sx, sy, w, h, dst, dx, dy, dw, dh) {
     }
 }
 
+const AROUND = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+
+function neighbours(idx, w, h) {
+    const x = idx % w;
+    const y = (idx - x) / w;
+    const ret = [];
+    for(const [dx, dy] of AROUND) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if(nx >= 0 && ny >= 0 && nx < w && ny < h) {
+            ret.push(ny * w + nx);
+        }
+    }
+
+    return ret;
+}
+
+function averageOf(data, spots) {
+    const ret = [0, 0, 0];
+    for(const pos of spots) {
+        ret[0] += data[pos];
+        ret[1] += data[pos + 1];
+        ret[2] += data[pos + 2];
+    }
+
+    return ret.map((sum) => Math.round(sum / spots.length));
+}
+
+// clear pixels around a sprite take the colour of their solid neighbours, alpha stays 0 so nothing
+// visible changes, but linear filtering blends towards the sprite's colour instead of black
+export function bleed(page, area, layers) {
+    const { w, h } = area;
+    const at = (idx) => ((area.y + Math.floor(idx / w)) * page.width + area.x + idx % w) * 4;
+    const known = new Uint8Array(w * h);
+    for(let idx = 0; idx < known.length; idx++) {
+        known[idx] = page.data[at(idx) + 3] > 0 ? 1 : 0;
+    }
+
+    const unknownAround = (list) => [...new Set(list.flatMap((idx) => neighbours(idx, w, h)))].filter((idx) => !known[idx]);
+    let edge = [...known.keys()].filter((idx) => !known[idx] && neighbours(idx, w, h).some((other) => known[other]));
+    for(let layer = 0; layer < layers && edge.length; layer++) {
+        const colours = edge.map((idx) => averageOf(page.data, neighbours(idx, w, h).filter((other) => known[other]).map(at)));
+        edge.forEach((idx, pos) => page.data.set(colours[pos], at(idx)));
+        edge.forEach((idx) => {
+            known[idx] = 1;
+        });
+        edge = unknownAround(edge);
+    }
+}
+
 function weights(srcLen, dstLen) {
     const ratio = srcLen / dstLen;
 

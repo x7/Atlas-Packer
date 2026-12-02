@@ -63,6 +63,34 @@ function hashBytes(hash, bytes) {
     return ret;
 }
 
+function sameBytes(a, aFrom, b, bFrom, len) {
+    for(let idx = 0; idx < len; idx++) {
+        if(a[aFrom + idx] !== b[bFrom + idx]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// the hash is only 32 bits, so two sprites that share one still get compared pixel by pixel
+export function samePixels(a, b) {
+    const { width, height } = a.trim;
+    if(width !== b.trim.width || height !== b.trim.height) {
+        return false;
+    }
+
+    for(let row = 0; row < height; row++) {
+        const fromA = ((a.trim.y + row) * a.image.width + a.trim.x) * 4;
+        const fromB = ((b.trim.y + row) * b.image.width + b.trim.x) * 4;
+        if(!sameBytes(a.image.data, fromA, b.image.data, fromB, width * 4)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 export function prepare(sprite, { scale: factor = 1, trim = true, threshold = 0 }) {
     const key = `${factor}|${trim}|${threshold}`;
     if (sprite.cache.has(key)) {

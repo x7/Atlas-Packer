@@ -18,6 +18,7 @@ You can also set:
 * scale (100%, 75%, 50% or 25%)
 * whether folder names become part of the frame names, like `hero/run_01`
 * a pivot point, like bottom center for characters, which Phaser uses as the sprite's origin so you don't have to call `setOrigin` yourself
+* reduce border artifacts, which gives the clear pixels around each sprite its edge colour so smoothed or scaled sprites don't get dark outlines (nothing visible changes)
 
 PNG output is lossless. Browsers quietly change the colour of half transparent pixels when you draw on a canvas, so the packer reads the images and writes the PNG itself to keep every pixel exactly as it was. WebP is there too if you want smaller files and don't mind a little loss.
 
@@ -30,6 +31,8 @@ You can export as a Phaser 3 multiatlas, or as TexturePacker style JSON Hash or 
 * CSS sprites, one class per sprite
 
 The settings panel shows the code to load whichever one you picked. For Phaser, if you have numbered frames like `run_01` and `run_02`, it writes the animation code for you as well.
+
+Numbered frames also show up under Animation preview, where you can watch them play. The frame rate you set there is the one the Phaser animation code uses.
 
 ## Running it
 
@@ -49,7 +52,7 @@ To use a different port, run `node server.js --port 3000` instead.
 
 Drag some images or a whole folder onto the window, or use the Add images and Add folder buttons. The atlas packs straight away and updates live whenever you change a setting.
 
-Hover a sprite on the page to see where it sits, its trimmed size and its offset. Click it to find it in the list on the left. Press Delete to remove the selected sprite. The plus and minus keys zoom, 0 fits the page to the window and T switches between dark and light mode.
+Hover a sprite on the page to see where it sits, its trimmed size and its offset. Click it to find it in the list on the left. Press Delete or Backspace to remove the selected sprite. The plus and minus keys zoom, 0 fits the page to the window and T switches between dark and light mode.
 
 When you're happy with it, click Export .zip to download the atlas, or Publish to write it into the project folder.
 

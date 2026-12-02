@@ -45,10 +45,10 @@ function phaserFiles(pages, settings) {
     });
 }
 
-function phaserAnim(key, seq) {
+function phaserAnim(key, seq, fps) {
     const frames = `this.anims.generateFrameNames('${key}', { prefix: '${seq.prefix}', start: ${seq.start}, end: ${seq.end}, zeroPad: ${seq.pad}${seq.suffix ? `, suffix: '${seq.suffix}'` : ''} })`;
 
-    return `this.anims.create({ key: '${animKey(seq, key)}', frames: ${frames}, frameRate: 12, repeat: -1 });`;
+    return `this.anims.create({ key: '${animKey(seq, key)}', frames: ${frames}, frameRate: ${fps}, repeat: -1 });`;
 }
 
 function phaserCode(pages, settings) {
@@ -65,7 +65,7 @@ function phaserCode(pages, settings) {
 
     const sequences = findSequences(allNames(pages));
     if(sequences.length && (settings.format === 'phaser3' || count === 1)) {
-        lines.push('', '// create()', ...sequences.map((seq) => phaserAnim(key, seq)));
+        lines.push('', '// create()', ...sequences.map((seq) => phaserAnim(key, seq, settings.animFps || 12)));
     }
 
     return lines.join('\n');

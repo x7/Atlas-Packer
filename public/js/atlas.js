@@ -1,6 +1,6 @@
 import { pack } from './pack.js';
-import { prepare, frameName } from './sprites.js';
-import { blank, blit, stretch } from './pixels.js';
+import { prepare, frameName, samePixels } from './sprites.js';
+import { blank, blit, stretch, bleed } from './pixels.js';
 
 export const IMAGE_TYPES = {
     png: { label: 'PNG (lossless)', mime: 'image/png' },
@@ -26,12 +26,18 @@ export function collect(sprites, settings) {
     for (const sprite of sprites) {
         const prep = prepare(sprite, settings);
         const name = frameName(sprite.path, settings);
-        const key = settings.dedupe ? prep.hash : 'sprite' + sprite.id;
+        let key = settings.dedupe ? prep.hash : 'sprite' + sprite.id;
         const member = { name, id: sprite.id, prep };
-        if (items.has(key)) {
-            items.get(key).members.push(member);
+        const twin = items.get(key);
+        if(twin && samePixels(twin.prep, prep)) {
+            twin.members.push(member);
             continue;
         }
+
+        if(twin) {
+            key = 'sprite' + sprite.id;
+        }
+
         items.set(key, {
             members: [member], prep, sprite,
             width: prep.trim.width + extrude * 2 + settings.padding,
@@ -116,6 +122,17 @@ function extrudeEdges(page, frame, extrude) {
     }
 }
 
+const BLEED_LAYERS = 16;
+
+function bleedArea(page, frame, settings) {
+    const { width, height } = frame.prep.trim;
+    const grow = settings.extrude + Math.floor(settings.padding / 2);
+    const x = Math.max(0, frame.x - grow);
+    const y = Math.max(0, frame.y - grow);
+
+    return { x, y, w: Math.min(page.width, frame.x + width + grow) - x, h: Math.min(page.height, frame.y + height + grow) - y };
+}
+
 export function renderPage(page, settings) {
     const out = blank(page.width, page.height);
     for (const frame of page.frames) {
@@ -124,6 +141,11 @@ export function renderPage(page, settings) {
             extrudeEdges(out, frame, settings.extrude);
         }
         blit(image, trim.x, trim.y, trim.width, trim.height, out, frame.x, frame.y);
+    }
+
+    // after every sprite is down, so a sprite's colour never spills into its neighbour
+    if(settings.bleed) {
+        page.frames.forEach((frame) => bleed(out, bleedArea(out, frame, settings), BLEED_LAYERS));
     }
 
     return out;

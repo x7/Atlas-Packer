@@ -16,6 +16,11 @@ function animKey(seq, fallback) {
     return seq.prefix.replace(/[_\-/. ]+$/, '') || fallback;
 }
 
+// sprite names end up inside string literals, so a name like bob's_01 can't break the code
+function str(text) {
+    return `'${String(text).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+}
+
 function toHash(entries) {
     return Object.fromEntries(entries.map(({ filename, ...rest }) => [filename, rest]));
 }
@@ -46,9 +51,9 @@ function phaserFiles(pages, settings) {
 }
 
 function phaserAnim(key, seq, fps) {
-    const frames = `this.anims.generateFrameNames('${key}', { prefix: '${seq.prefix}', start: ${seq.start}, end: ${seq.end}, zeroPad: ${seq.pad}${seq.suffix ? `, suffix: '${seq.suffix}'` : ''} })`;
+    const frames = `this.anims.generateFrameNames(${str(key)}, { prefix: ${str(seq.prefix)}, start: ${seq.start}, end: ${seq.end}, zeroPad: ${seq.pad}${seq.suffix ? `, suffix: ${str(seq.suffix)}` : ''} })`;
 
-    return `this.anims.create({ key: '${animKey(seq, key)}', frames: ${frames}, frameRate: ${fps}, repeat: -1 });`;
+    return `this.anims.create({ key: ${str(animKey(seq, key))}, frames: ${frames}, frameRate: ${fps}, repeat: -1 });`;
 }
 
 function phaserCode(pages, settings) {
@@ -99,10 +104,10 @@ function pixiCode(pages, settings) {
         "import { Assets, Sprite, AnimatedSprite } from 'pixi.js';",
         '',
         `const sheet = await Assets.load('assets/${numbered(settings, 0, pages.length, 'json')}');`,
-        `const sprite = new Sprite(sheet.textures['${first}']);`,
+        `const sprite = new Sprite(sheet.textures[${str(first)}]);`,
     ];
     if(sequences.length) {
-        lines.push(`const anim = new AnimatedSprite(sheet.animations['${animKey(sequences[0], settings.name)}']);`, 'anim.play();');
+        lines.push(`const anim = new AnimatedSprite(sheet.animations[${str(animKey(sequences[0], settings.name))}]);`, 'anim.play();');
     }
 
     return lines.join('\n');
@@ -130,7 +135,7 @@ function spineCode(pages, settings) {
         `// Spine: put ${settings.name}.atlas next to your skeleton and the page images`,
         `// libGDX:`,
         `TextureAtlas atlas = new TextureAtlas(Gdx.files.internal("${settings.name}.atlas"));`,
-        `Sprite sprite = atlas.createSprite("${allNames(pages)[0]}");`,
+        `Sprite sprite = atlas.createSprite(${JSON.stringify(allNames(pages)[0])});`,
     ].join('\n');
 }
 
@@ -165,7 +170,7 @@ function godotFiles(pages, settings) {
 function godotCode(pages, settings) {
     return [
         `# Copy the images and the ${settings.name}/ folder into your project, e.g. res://art/`,
-        `$Sprite2D.texture = load("res://art/${settings.name}/${allNames(pages)[0]}.tres")`,
+        `$Sprite2D.texture = load(${JSON.stringify(`res://art/${settings.name}/${allNames(pages)[0]}.tres`)})`,
     ].join('\n');
 }
 
@@ -224,8 +229,12 @@ function unityCode(pages, settings) {
 
 // --- css: trimmed space goes into margins so the element keeps the original size ---
 
+function cssSafe(text) {
+    return text.replace(/[^\w-]+/g, '-');
+}
+
 function cssClass(settings, name) {
-    return `${settings.name}-${name.replace(/[^\w-]+/g, '-')}`;
+    return `${cssSafe(settings.name)}-${cssSafe(name)}`;
 }
 
 function offset(value) {
@@ -242,7 +251,8 @@ function cssRule(settings, entry, image) {
 function cssFiles(pages, settings) {
     const count = pages.length;
     const rules = pages.flatMap((page, idx) => pageEntries(page, settings).map((entry) => cssRule(settings, entry, imageName(settings, idx, count))));
-    const head = [`/* ${APP.app}: use class="${settings.name} ${cssClass(settings, 'name')}" */`, `.${settings.name} { display: inline-block; background-repeat: no-repeat; }`];
+    const base = cssSafe(settings.name);
+    const head = [`/* ${APP.app}: use class="${base} ${cssClass(settings, 'name')}" */`, `.${base} { display: inline-block; background-repeat: no-repeat; }`];
 
     return [{ name: `${settings.name}.css`, text: [...head, ...rules].join('\n') + '\n' }];
 }
@@ -251,7 +261,7 @@ function cssCode(pages, settings) {
     return [
         `<link rel="stylesheet" href="${settings.name}.css">`,
         '',
-        `<span class="${settings.name} ${cssClass(settings, allNames(pages)[0])}"></span>`,
+        `<span class="${cssSafe(settings.name)} ${cssClass(settings, allNames(pages)[0])}"></span>`,
     ].join('\n');
 }
 

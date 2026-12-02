@@ -15,7 +15,7 @@ const DEFAULTS = {
     name: 'atlas', format: 'phaser3', imageType: 'png', prettyJson: false,
     maxWidth: 2048, maxHeight: 2048, pot: false, square: false,
     heuristic: 'auto', padding: 2, border: 0, extrude: 0,
-    scale: 1, trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, source: '',
+    scale: 1, trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, halfSize: false, source: '',
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -231,12 +231,7 @@ async function runPack() {
 
     state.error = error;
     state.result = result;
-    state.pageImages = result ? result.pages.map((page) => {
-        const image = renderPage(page, settings);
-        image.canvas = toCanvas(image);
-
-        return image;
-    }) : [];
+    state.pageImages = result ? renderPages(result.pages, settings) : [];
     if (result) {
         result.ms = Math.round(performance.now() - started);
     }
@@ -249,6 +244,15 @@ async function runPack() {
     state.page = Math.min(state.page, Math.max(0, state.pageImages.length - 1));
     renderAll();
     scheduleSave();
+}
+
+function renderPages(pages, settings) {
+    return pages.map((page) => {
+        const image = renderPage(page, settings);
+        image.canvas = toCanvas(image);
+
+        return image;
+    });
 }
 
 function nameClashes() {
@@ -649,7 +653,10 @@ const GROUPS = [
         { key: 'name', label: 'Name', type: 'text' },
         { key: 'format', label: 'Data format', type: 'select', options: Object.entries(FORMATS).map(([key, format]) => [key, format.label]) },
         { key: 'imageType', label: 'Image format', type: 'select', options: Object.entries(IMAGE_TYPES).map(([key, type]) => [key, type.label]) },
-    ], toggles: [['prettyJson', 'Readable JSON (indented)']] },
+    ], toggles: [
+        ['prettyJson', 'Readable JSON (indented)'],
+        ['halfSize', 'Also export a half size copy (@0.5x)', 'Packs everything again at half the scale into name@0.5x files, for phones and low-res screens'],
+    ] },
     { title: 'Size', fields: [
         { keys: ['maxWidth', 'maxHeight'], label: 'Max page', type: 'size' },
     ], toggles: [['pot', 'Power of two sizes', 'Pages are 256, 512, 1024 … wide and high'], ['square', 'Square pages']] },
@@ -812,13 +819,35 @@ function save(blob, name) {
     setTimeout(() => URL.revokeObjectURL(link.href), 2000);
 }
 
-async function outputFiles() {
-    const pages = state.result.pages;
+async function filesFor(pages, images, settings) {
     const encoder = new TextEncoder();
-    const images = await Promise.all(state.pageImages.map(async (image, idx) => ({ name: imageName(state.settings, idx, pages.length), data: await imageBytes(image) })));
-    const data = dataFiles(pages, state.settings).map((file) => ({ name: file.name, data: encoder.encode(file.text) }));
+    const pngs = await Promise.all(images.map(async (image, idx) => ({ name: imageName(settings, idx, pages.length), data: await imageBytes(image) })));
+    const data = dataFiles(pages, settings).map((file) => ({ name: file.name, data: encoder.encode(file.text) }));
 
-    return [...data, ...images];
+    return [...data, ...pngs];
+}
+
+// like TexturePacker's scaling variants: same sprites, half the scale, its own pages and data
+async function halfSizeFiles() {
+    const settings = { ...state.settings, scale: state.settings.scale * 0.5, name: state.settings.name + '@0.5x' };
+    const items = collect(state.sprites, settings);
+    const packed = await packRectsAsync(items, settings);
+    if(packed.error) {
+        setStatus(`Skipped the half size copy: ${packed.error}`, true);
+        return [];
+    }
+
+    const { pages } = assemble(state.sprites, items, packed.pages, settings);
+    return filesFor(pages, renderPages(pages, settings), settings);
+}
+
+async function outputFiles() {
+    const files = await filesFor(state.result.pages, state.pageImages, state.settings);
+    if(!state.settings.halfSize) {
+        return files;
+    }
+
+    return [...files, ...await halfSizeFiles()];
 }
 
 async function downloadZip() {

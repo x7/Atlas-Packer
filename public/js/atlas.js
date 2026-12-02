@@ -17,7 +17,7 @@ export const PIVOTS = {
     'bottom-left': { label: 'Bottom left', x: 0, y: 1 },
 };
 
-export const APP = { app: 'Atlas Packer', version: '1.0.0' };
+export const APP = { app: 'Atlas Packer', version: '1.0.0', url: 'https://github.com/x7/Atlas-Packer' };
 
 // one item per unique sprite, sized with padding and extrude so the packer only sees rectangles
 export function collect(sprites, settings) {

@@ -36,8 +36,8 @@ The settings panel shows the code to load whichever one you picked. For Phaser, 
 You need Node 18 or newer.
 
 ```
-git clone https://github.com/x7/atlas-packer.git
-cd atlas-packer
+git clone https://github.com/x7/Atlas-Packer.git
+cd Atlas-Packer
 npm start
 ```
 

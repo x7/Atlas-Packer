@@ -67,6 +67,7 @@ const state = {
     uploaded: new Map(),
     stamps: new Map(),
     removed: new Set(),
+    unreadable: new Set(),
     sourceError: '',
     loading: false,
 };
@@ -931,7 +932,8 @@ async function writeProject() {
     const { id, name, created } = state.project;
     const removed = [...state.removed];
     await uploadSprites(id);
-    await saveProject(id, { name, created, settings: state.settings, summary: summary(), sprites: state.sprites.map((sprite) => sprite.path), thumb: thumbnail() });
+    const sprites = [...new Set([...state.sprites.map((sprite) => sprite.path), ...state.unreadable])];
+    await saveProject(id, { name, created, settings: state.settings, summary: summary(), sprites, thumb: thumbnail() });
     // the server has deleted those files now, so the watcher can stop ignoring the paths
     removed.forEach((rel) => state.removed.delete(rel));
     store.set(LAST_KEY, { id });
@@ -964,6 +966,7 @@ async function openProject(id) {
     state.uploaded = new Map(state.sprites.map((sprite) => [sprite.path, sprite.id]));
     state.stamps = new Map();
     state.removed = new Set();
+    state.unreadable = new Set(project.sprites.filter((rel, idx) => !loaded[idx]));
     state.sourceError = '';
     state.loading = false;
     store.set(LAST_KEY, { id });
@@ -978,6 +981,7 @@ async function newProject() {
     await saveNow();
     state.project = null;
     state.sprites = [];
+    state.unreadable = new Set();
     state.selected = null;
     state.fitted = false;
     state.settings = { ...state.settings, source: '' };
@@ -1220,6 +1224,7 @@ function bindButtons() {
         '#clear': () => {
             forget(state.sprites);
             state.sprites = [];
+            state.unreadable = new Set();
             state.selected = null;
             repack();
         },
@@ -1315,6 +1320,7 @@ function applyDisk(fresh, gone) {
     for(const { sprite, stamp } of fresh) {
         state.uploaded.set(sprite.path, sprite.id);
         state.stamps.set(sprite.path, stamp);
+        state.unreadable.delete(sprite.path);
     }
 
     for(const sprite of gone) {
@@ -1351,6 +1357,8 @@ async function checkDisk() {
     }
 
     showSourceError(disk.error);
+    const onDisk = new Set(disk.files.map(([rel]) => rel));
+    state.unreadable = new Set([...state.unreadable].filter((rel) => onDisk.has(rel)));
     const { changed, gone } = diskChanges(disk.files);
     if(!changed.length && !gone.length) {
         return;

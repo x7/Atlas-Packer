@@ -71,7 +71,7 @@ projects/heroes/
   output/         the finished atlas, written when you hit Publish
 ```
 
-Click the project name at the top to rename it, and the folder gets renamed with it. Ctrl+O opens the project list, Ctrl+S saves right away and Ctrl+P publishes. Show folder in the project list opens that project's folder in your file manager.
+Click the project name at the top to rename it, and the folder gets renamed with it. Ctrl+O opens the project list, Ctrl+S saves right away and Ctrl+P publishes. Show folder in the project list opens that project's folder in your file manager, and Duplicate makes a copy with the same sprites and settings.
 
 The `sprites` folder is watched while the project is open. Edit a PNG in Aseprite or drop a new one in and the atlas re-packs by itself, delete one and it's gone from the atlas.
 

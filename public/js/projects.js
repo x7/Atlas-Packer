@@ -42,6 +42,10 @@ export function revealProject(id) {
     return call(`${API}/${id}/reveal`, { method: 'POST' });
 }
 
+export function duplicateProject(id) {
+    return call(`${API}/${id}/duplicate`, { method: 'POST' });
+}
+
 export function deleteProject(id) {
     return call(`${API}/${id}`, { method: 'DELETE' });
 }

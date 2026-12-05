@@ -4,7 +4,7 @@ import { collect, assemble, packRects, renderPage, imageName, findSequences, IMA
 import { FORMATS, dataFiles, loaderCode, codeTitle } from './formats.js';
 import { zip } from './zip.js';
 import { encodePng, toCanvas } from './pixels.js';
-import { listProjects, loadProject, createProject, saveProject, renameProject, revealProject, deleteProject, putFile, clearOutput, fetchSprite, thumbUrl, watchProject } from './projects.js';
+import { listProjects, loadProject, createProject, saveProject, renameProject, revealProject, duplicateProject, deleteProject, putFile, clearOutput, fetchSprite, thumbUrl, watchProject } from './projects.js';
 
 const SETTINGS_KEY = 'atlas-packer:settings';
 const LAST_KEY = 'atlas-packer:last-project';
@@ -713,7 +713,7 @@ function numberInput(key, min, max) {
 const CONTROLS = {
     text(field) {
         const input = h('input', { type: 'text', value: state.settings[field.key], spellcheck: 'false' });
-        input.addEventListener('change', () => update(field.key, input.value.trim().replace(/[^\w.-]+/g, '_') || DEFAULTS[field.key]));
+        input.addEventListener('change', () => update(field.key, input.value.trim().replace(/[^\w.-]+/g, '_').replace(/^\.+/, '') || DEFAULTS[field.key]));
 
         return input;
     },
@@ -1209,6 +1209,20 @@ async function removeProject(project) {
     renderRecent();
 }
 
+async function copyProject(project) {
+    const made = await serial(() => duplicateProject(project.id)).catch((error) => {
+        setStatus(`Couldn't duplicate the project: ${error.message}`, true);
+        return null;
+    });
+    if(!made) {
+        return;
+    }
+
+    setStatus(`Copied "${project.name}" to projects/${made.id}`);
+    renderProjects();
+    renderRecent();
+}
+
 function projectRow(project) {
     const isOpen = state.project && state.project.id === project.id;
     const open = () => {
@@ -1221,6 +1235,7 @@ function projectRow(project) {
         h('div', { class: 'project-text' },
             h('button', { class: 'project-title', onclick: open }, project.name, isOpen ? h('span', { class: 'tag' }, 'open') : null),
             h('span', { class: 'project-meta' }, `projects/${project.id} · ${describeProject(project)}`)),
+        h('button', { class: 'button flat', title: 'Make a copy of this project with its sprites and settings', onclick: () => copyProject(project) }, 'Duplicate'),
         h('button', { class: 'button flat', title: 'Open the project folder in your file manager', onclick: () => revealProject(project.id).catch((error) => setStatus(`Couldn't open the folder: ${error.message}`, true)) }, 'Show folder'),
         h('button', { class: 'button flat', title: 'Delete project folder', onclick: () => removeProject(project) }, 'Delete'));
 }

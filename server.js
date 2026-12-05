@@ -192,6 +192,17 @@ async function revealProject(request, response, dir) {
     send(response, 200, { ok: true });
 }
 
+async function duplicateProject(request, response, dir) {
+    const meta = await readJson(path.join(dir, 'project.json'));
+    const name = `${meta.name} copy`;
+    const id = await freeFolder(name);
+    const target = path.join(PROJECTS_DIR, id);
+    await fsp.cp(dir, target, { recursive: true });
+    const now = Date.now();
+    await fsp.writeFile(path.join(target, 'project.json'), JSON.stringify({ ...meta, name, created: now, updated: now }, null, 2));
+    send(response, 200, { id, folder: target });
+}
+
 async function deleteProject(request, response, dir) {
     await fsp.rm(dir, { recursive: true, force: true });
     send(response, 200, { ok: true });
@@ -276,6 +287,7 @@ const PROJECT_ACTIONS = {
     'DELETE ': deleteProject,
     'POST rename': renameProject,
     'POST reveal': revealProject,
+    'POST duplicate': duplicateProject,
 };
 
 async function api(request, response, pathname) {

@@ -245,7 +245,7 @@ button, input, select { font: inherit; color: inherit; }
 .projects-head { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--line-soft); }
 .projects-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .project-list { flex: 1; overflow: auto; padding: 6px; }
-.project-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 8px 10px; border-radius: var(--radius); }
+.project-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto auto; align-items: center; gap: 14px; padding: 8px 10px; border-radius: var(--radius); }
 .project-row:hover { background: var(--hover); }
 .project-row.open { background: var(--accent-soft); }
 .project-thumb {

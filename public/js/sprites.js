@@ -91,12 +91,12 @@ export function samePixels(a, b) {
     return true;
 }
 
-export function prepare(sprite, { scale: factor = 1, trim = true, threshold = 0 }) {
-    const key = `${factor}|${trim}|${threshold}`;
+export function prepare(sprite, { scale: factor = 1, scaleMode = 'smooth', trim = true, threshold = 0 }) {
+    const key = `${factor}|${scaleMode}|${trim}|${threshold}`;
     if (sprite.cache.has(key)) {
         return sprite.cache.get(key);
     }
-    const image = factor === 1 ? sprite.image : scale(sprite.image, factor);
+    const image = factor === 1 ? sprite.image : scale(sprite.image, factor, scaleMode);
     const { width, height } = image;
     const bounds = trim ? opaqueBounds(image.data, width, height, threshold) || { x: 0, y: 0, width: 1, height: 1 } : { x: 0, y: 0, width, height };
     const ret = { image, sourceW: width, sourceH: height, trim: bounds, hash: fingerprint(image, bounds) };

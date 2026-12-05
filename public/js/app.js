@@ -15,7 +15,7 @@ const DEFAULTS = {
     name: 'atlas', format: 'phaser3', imageType: 'png', prettyJson: false,
     maxWidth: 2048, maxHeight: 2048, pot: false, square: false, fixed: false,
     heuristic: 'auto', padding: 2, border: 0, extrude: 0,
-    scale: 1, trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, halfSize: false, source: '',
+    scale: 1, scaleMode: 'smooth', trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, halfSize: false, source: '',
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -873,6 +873,7 @@ const GROUPS = [
     ], hint: 'Padding is space between sprites, border is space at the page edge. Extrude repeats edge pixels outward to stop seams on tiles.' },
     { title: 'Sprites', fields: [
         { key: 'scale', label: 'Scale', type: 'select', numeric: true, options: [[1, '100%'], [0.75, '75%'], [0.5, '50%'], [0.25, '25%']] },
+        { key: 'scaleMode', label: 'Scale mode', type: 'select', options: [['smooth', 'Smooth'], ['fast', 'Fast (pixel art)']] },
         { key: 'threshold', label: 'Alpha cut-off', type: 'number', min: 0, max: 254 },
         { key: 'pivot', label: 'Pivot point', type: 'select', options: Object.entries(PIVOTS).map(([key, pivot]) => [key, pivot.label]) },
     ], toggles: [

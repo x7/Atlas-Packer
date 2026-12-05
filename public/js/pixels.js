@@ -174,9 +174,31 @@ function average(src, list, from, out, at) {
     }
 }
 
-export function scale(image, factor) {
-    const outW = Math.max(1, Math.round(image.width * factor));
-    const outH = Math.max(1, Math.round(image.height * factor));
+function scaledSize(image, factor) {
+    return { outW: Math.max(1, Math.round(image.width * factor)), outH: Math.max(1, Math.round(image.height * factor)) };
+}
+
+function nearest(image, factor) {
+    const { outW, outH } = scaledSize(image, factor);
+    const ret = blank(outW, outH);
+    for(let y = 0; y < outH; y++) {
+        const sy = Math.min(image.height - 1, Math.floor((y + 0.5) * image.height / outH));
+        for(let x = 0; x < outW; x++) {
+            const sx = Math.min(image.width - 1, Math.floor((x + 0.5) * image.width / outW));
+            const from = (sy * image.width + sx) * 4;
+            ret.data.set(image.data.subarray(from, from + 4), (y * outW + x) * 4);
+        }
+    }
+
+    return ret;
+}
+
+export function scale(image, factor, mode = 'smooth') {
+    if(mode === 'fast') {
+        return nearest(image, factor);
+    }
+
+    const { outW, outH } = scaledSize(image, factor);
     const pre = new Float32Array(image.data.length);
     for (let idx = 0; idx < pre.length; idx += 4) {
         const alpha = image.data[idx + 3] / 255;

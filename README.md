@@ -15,7 +15,7 @@ You can also set:
 * a max page size, power of two sizes or square pages (these always stay inside the max size), or a fixed page size so every page comes out at exactly the max size
 * padding between sprites and a border around the page
 * extrude, which repeats edge pixels outward so tiles don't get seams
-* scale (100%, 75%, 50% or 25%)
+* scale (100%, 75%, 50% or 25%), with a Smooth or Fast scale mode like TexturePacker's: Fast picks the nearest pixel so pixel art stays crisp with no blended colours
 * whether folder names become part of the frame names, like `hero/run_01`
 * a pivot point, like bottom center for characters, which Phaser uses as the sprite's origin so you don't have to call `setOrigin` yourself
 * a half size copy, like TexturePacker's scaling variants: the zip and Publish also get `atlas@0.5x` pages and data packed at half the scale, for phones and low-res screens

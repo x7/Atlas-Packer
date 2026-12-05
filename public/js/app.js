@@ -756,6 +756,23 @@ function bindPan() {
     });
 }
 
+function focusSelected() {
+    const frame = state.selected ? framesBySprite().get(state.selected) : null;
+    if(!frame || frame.page !== state.page) {
+        return;
+    }
+
+    const view = $('#viewport');
+    const { width, height } = frame.prep.trim;
+    state.zoom = Math.max(0.05, Math.min(16, (view.clientWidth - 96) / width, (view.clientHeight - 96) / height));
+    renderPreview();
+
+    const wrap = $('#canvas-wrap').getBoundingClientRect();
+    const outer = view.getBoundingClientRect();
+    view.scrollLeft += wrap.left + (frame.x + width / 2) * state.zoom - (outer.left + view.clientWidth / 2);
+    view.scrollTop += wrap.top + (frame.y + height / 2) * state.zoom - (outer.top + view.clientHeight / 2);
+}
+
 function onCanvasClick(event) {
     if(pan.space) {
         return;
@@ -1242,11 +1259,22 @@ function renderProjectName() {
     $('#project-name').title = state.project ? `Rename (saved in ${state.project.folder})` : 'Saved automatically once you add sprites';
 }
 
+function restoreName(id, name) {
+    if(state.project && state.project.id === id) {
+        state.project.name = name;
+        renderProjectName();
+    }
+}
+
 async function applyName(name) {
     const { id } = state.project;
+    const before = state.project.name;
     state.project.name = name;
     renderProjectName();
-    const moved = await serial(() => renameProject(id, name));
+    const moved = await serial(() => renameProject(id, name)).catch((error) => {
+        restoreName(id, before);
+        throw error;
+    });
     if (state.project && state.project.id === id) {
         state.project.id = moved.id;
         state.project.folder = moved.folder;
@@ -1506,6 +1534,7 @@ function bindKeys() {
         ArrowDown: () => moveSelection(1),
         ArrowUp: () => moveSelection(-1),
         t: toggleTheme,
+        f: focusSelected,
     };
     const ctrlKeys = {
         s: () => saveNow().then(() => setStatus(state.project ? `Saved "${state.project.name}"` : 'Nothing to save yet')),

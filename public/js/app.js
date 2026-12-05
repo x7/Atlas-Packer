@@ -451,6 +451,16 @@ function renderList() {
     $('#sprite-list').replaceChildren(...shown.map((sprite) => spriteRow(sprite, frameOf)));
 }
 
+function showPage(step) {
+    const count = state.pageImages.length;
+    if(count < 2) {
+        return;
+    }
+
+    state.page = (state.page + step + count) % count;
+    renderAll();
+}
+
 function renderTabs() {
     const pages = state.result ? state.result.pages : [];
     $('#page-tabs').replaceChildren(...pages.map((page, idx) => h('button', {
@@ -794,7 +804,10 @@ function numberInput(key, min, max) {
 const CONTROLS = {
     text(field) {
         const input = h('input', { type: 'text', value: state.settings[field.key], spellcheck: 'false' });
-        input.addEventListener('change', () => update(field.key, input.value.trim().replace(/[^\w.-]+/g, '_').replace(/^\.+/, '') || DEFAULTS[field.key]));
+        input.addEventListener('change', () => {
+            input.value = input.value.trim().replace(/[^\w.-]+/g, '_').replace(/^\.+/, '') || DEFAULTS[field.key];
+            update(field.key, input.value);
+        });
 
         return input;
     },
@@ -1488,6 +1501,8 @@ function bindKeys() {
         },
         Delete: removeSelected,
         Backspace: removeSelected,
+        PageDown: () => showPage(1),
+        PageUp: () => showPage(-1),
         ArrowDown: () => moveSelection(1),
         ArrowUp: () => moveSelection(-1),
         t: toggleTheme,

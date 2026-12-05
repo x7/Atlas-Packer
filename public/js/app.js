@@ -185,6 +185,20 @@ function removeSprite(id) {
     removeSprites([id]);
 }
 
+function removeSelected() {
+    if(!state.selected) {
+        return;
+    }
+
+    const rows = [...document.querySelectorAll('.sprite-row')];
+    const idx = rows.findIndex((row) => Number(row.dataset.id) === state.selected);
+    const next = idx < 0 ? null : rows[idx + 1] || rows[idx - 1];
+    removeSprite(state.selected);
+    if(next) {
+        selectSprite(Number(next.dataset.id));
+    }
+}
+
 function removeShown() {
     const shown = filteredSprites();
     if(!shown.length || !confirm(`Remove the ${shown.length} sprite${shown.length === 1 ? '' : 's'} that match "${filterText()}"?`)) {
@@ -1410,8 +1424,8 @@ function bindKeys() {
             fitZoom();
             renderPreview();
         },
-        Delete: () => state.selected && removeSprite(state.selected),
-        Backspace: () => state.selected && removeSprite(state.selected),
+        Delete: removeSelected,
+        Backspace: removeSelected,
         ArrowDown: () => moveSelection(1),
         ArrowUp: () => moveSelection(-1),
         t: toggleTheme,

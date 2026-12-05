@@ -36,7 +36,15 @@ function header(size) {
     return { buf, write };
 }
 
-export function zip(files) {
+function dosStamp(date) {
+    return {
+        time: (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1),
+        day: ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
+    };
+}
+
+export function zip(files, date = new Date()) {
+    const stamp = dosStamp(date);
     const encoder = new TextEncoder();
     const parts = [];
     const central = [];
@@ -45,11 +53,11 @@ export function zip(files) {
         const name = encoder.encode(file.name);
         const crc = crc32(file.data);
         const local = header(30);
-        [[4, 0x04034b50], [2, 20], [2, UTF8_NAMES], [2, 0], [2, 0], [2, 0x21], [4, crc], [4, file.data.length], [4, file.data.length], [2, name.length], [2, 0]]
+        [[4, 0x04034b50], [2, 20], [2, UTF8_NAMES], [2, 0], [2, stamp.time], [2, stamp.day], [4, crc], [4, file.data.length], [4, file.data.length], [2, name.length], [2, 0]]
             .forEach(([bytes, value]) => local.write(bytes, value));
         parts.push(local.buf, name, file.data);
         const entry = header(46);
-        [[4, 0x02014b50], [2, MADE_ON_UNIX], [2, 20], [2, UTF8_NAMES], [2, 0], [2, 0], [2, 0x21], [4, crc], [4, file.data.length], [4, file.data.length],
+        [[4, 0x02014b50], [2, MADE_ON_UNIX], [2, 20], [2, UTF8_NAMES], [2, 0], [2, stamp.time], [2, stamp.day], [4, crc], [4, file.data.length], [4, file.data.length],
             [2, name.length], [2, 0], [2, 0], [2, 0], [2, 0], [4, FILE_MODE], [4, offset]].forEach(([bytes, value]) => entry.write(bytes, value));
         central.push(entry.buf, name);
         offset += 30 + name.length + file.data.length;

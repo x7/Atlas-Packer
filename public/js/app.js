@@ -1,6 +1,6 @@
 import { HEURISTICS } from './pack.js';
-import { isImage, loadSprite, prepare, frameName } from './sprites.js';
-import { collect, assemble, packRects, renderPage, imageName, findSequences, IMAGE_TYPES, PIVOTS } from './atlas.js';
+import { isImage, loadSprite, prepare, frameName, ignoreTest } from './sprites.js';
+import { collect, assemble, packRects, renderPage, imageName, findSequences, spriteSettingsOf, IMAGE_TYPES, PIVOTS } from './atlas.js';
 import { FORMATS, dataFiles, loaderCode, codeTitle } from './formats.js';
 import { zip } from './zip.js';
 import { encodePng, toCanvas } from './pixels.js';
@@ -16,6 +16,7 @@ const DEFAULTS = {
     maxWidth: 2048, maxHeight: 2048, pot: false, square: false, fixed: false, multipleOf4: false,
     heuristic: 'auto', padding: 2, border: 0, extrude: 0,
     scale: 1, scaleMode: 'smooth', trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, halfSize: false, source: '',
+    trimMode: 'trim', premultiply: false, ignore: '', spriteSettings: {},
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -192,7 +193,11 @@ function removeSelected() {
 
     const rows = [...document.querySelectorAll('.sprite-row')];
     const idx = rows.findIndex((row) => Number(row.dataset.id) === state.selected);
-    const next = idx < 0 ? null : rows[idx + 1] || rows[idx - 1];
+    if(idx < 0) {
+        return;
+    }
+
+    const next = rows[idx + 1] || rows[idx - 1];
     removeSprite(state.selected);
     if(next) {
         selectSprite(Number(next.dataset.id));
@@ -279,8 +284,8 @@ let packRun = 0;
 async function runPack() {
     const run = ++packRun;
     const started = performance.now();
-    const sprites = state.sprites;
     const settings = state.settings;
+    const sprites = packable(state.sprites, settings);
     let result = null;
     let error = '';
     if (sprites.length) {
@@ -321,9 +326,15 @@ function renderPages(pages, settings) {
     });
 }
 
+function packable(sprites, settings) {
+    const ignored = ignoreTest(settings.ignore);
+
+    return sprites.filter((sprite) => !ignored(sprite.path));
+}
+
 function nameClashes() {
     const seen = new Map();
-    for (const sprite of state.sprites) {
+    for (const sprite of packable(state.sprites, state.settings)) {
         const name = frameName(sprite.path, state.settings);
         seen.set(name, (seen.get(name) || 0) + 1);
     }
@@ -371,6 +382,7 @@ function spriteRow(sprite, frameOf) {
     thumb.getContext('2d').drawImage(sprite.source, 0, 0, thumb.width, thumb.height);
     const frame = frameOf.get(sprite.id);
     const isDup = frame && frame.sprite.id !== sprite.id;
+    const ignored = ignoreTest(state.settings.ignore)(sprite.path);
     const trimmed = prep.trim.width !== prep.sourceW || prep.trim.height !== prep.sourceH;
     const name = frameName(sprite.path, state.settings);
     const slash = name.lastIndexOf('/') + 1;
@@ -380,11 +392,12 @@ function spriteRow(sprite, frameOf) {
         removeSprite(sprite.id);
     };
 
-    return h('div', { class: 'sprite-row' + (state.selected === sprite.id ? ' selected' : ''), 'data-id': sprite.id, title: tip, onclick: () => selectSprite(sprite.id), ondblclick: () => copyText(name, `Copied the frame name ${name}`) },
+    return h('div', { class: 'sprite-row' + (state.selected === sprite.id ? ' selected' : '') + (ignored ? ' ignored' : ''), 'data-id': sprite.id, title: tip, onclick: () => selectSprite(sprite.id), ondblclick: () => copyText(name, `Copied the frame name ${name}`) },
         h('span', { class: 'sprite-thumb' }, thumb),
         h('span', { class: 'sprite-name' },
             slash ? h('span', { class: 'folder' }, name.slice(0, slash)) : null, name.slice(slash),
-            isDup ? h('span', { class: 'tag', title: 'Same pixels as ' + frame.names[0] }, 'dup') : null),
+            isDup ? h('span', { class: 'tag', title: 'Same pixels as ' + frame.names[0] }, 'dup') : null,
+            ignored ? h('span', { class: 'tag', title: 'Left out by the Ignore setting' }, 'ignored') : null),
         h('span', { class: 'sprite-meta' + (trimmed ? ' trimmed' : '') }, `${prep.sourceW}×${prep.sourceH}`),
         h('button', { class: 'remove', title: 'Remove (Del)', onclick: remove }, '×'));
 }
@@ -631,6 +644,7 @@ function renderStatus() {
 
 function renderAll() {
     renderAnimations();
+    renderSpritePanel();
     renderStats();
     renderList();
     renderTabs();
@@ -694,6 +708,7 @@ function selectSprite(id) {
         row.classList.toggle('selected', Number(row.dataset.id) === id);
     }
     showSelected();
+    renderSpritePanel();
 }
 
 function showSelected() {
@@ -729,12 +744,17 @@ function bindPan() {
         pan.space = true;
         view.classList.add('pan');
     });
+    const release = () => {
+        pan.space = false;
+        pan.drag = null;
+        view.classList.remove('pan');
+    };
     window.addEventListener('keyup', (event) => {
         if(event.code === 'Space') {
-            pan.space = false;
-            view.classList.remove('pan');
+            release();
         }
     });
+    window.addEventListener('blur', release);
     view.addEventListener('mousedown', (event) => {
         if(event.button !== 1 && !(event.button === 0 && pan.space)) {
             return;
@@ -801,7 +821,7 @@ function resetSettings() {
         return;
     }
 
-    state.settings = { ...DEFAULTS, name: state.settings.name, source: state.settings.source };
+    state.settings = { ...DEFAULTS, name: state.settings.name, source: state.settings.source, spriteSettings: state.settings.spriteSettings };
     store.set(SETTINGS_KEY, state.settings);
     renderSettings();
     repack();
@@ -860,6 +880,7 @@ const GROUPS = [
         { key: 'imageType', label: 'Image format', type: 'select', options: Object.entries(IMAGE_TYPES).map(([key, type]) => [key, type.label]) },
     ], toggles: [
         ['prettyJson', 'Readable JSON (indented)'],
+        ['premultiply', 'Premultiply alpha', 'For Spine and engines that want premultiplied textures. Phaser does this by itself, so leave it off there'],
         ['halfSize', 'Also export a half size copy (@0.5x)', 'Packs everything again at half the scale into name@0.5x files, for phones and low-res screens'],
     ] },
     { title: 'Size', fields: [
@@ -874,7 +895,9 @@ const GROUPS = [
     { title: 'Sprites', fields: [
         { key: 'scale', label: 'Scale', type: 'select', numeric: true, options: [[1, '100%'], [0.75, '75%'], [0.5, '50%'], [0.25, '25%']] },
         { key: 'scaleMode', label: 'Scale mode', type: 'select', options: [['smooth', 'Smooth'], ['fast', 'Fast (pixel art)']] },
+        { key: 'trimMode', label: 'Trim mode', type: 'select', options: [['trim', 'Trim (keep offsets)'], ['crop', 'Crop (drop offsets)']] },
         { key: 'threshold', label: 'Alpha cut-off', type: 'number', min: 0, max: 254 },
+        { key: 'ignore', label: 'Ignore', type: 'path', placeholder: '*_old.png, temp/*' },
         { key: 'pivot', label: 'Pivot point', type: 'select', options: Object.entries(PIVOTS).map(([key, pivot]) => [key, pivot.label]) },
     ], toggles: [
         ['trim', 'Trim transparent edges', 'Phaser puts the offsets back, so trimmed sprites still line up'],
@@ -882,7 +905,7 @@ const GROUPS = [
         ['bleed', 'Reduce border artifacts', 'Clear pixels around each sprite take its edge colour, so smoothed or scaled sprites don\'t get dark outlines'],
         ['keepFolders', 'Keep folder names (hero/run_01)'],
         ['stripExtension', 'Drop file extensions from names'],
-    ] },
+    ], hint: 'Crop drops the empty space for good, the frame becomes the trimmed size. Ignore takes file patterns like *_old.png or temp/**, separated by commas.' },
     { title: 'Linked folder', fields: [
         { key: 'source', label: 'Folder', type: 'path', placeholder: '/home/you/game/art' },
     ], hint: 'Optional. The atlas follows this folder: new, edited and deleted images show up by themselves. Without one, the project\'s own sprites/ folder is watched.' },
@@ -997,6 +1020,56 @@ function animSection() {
         h('p', { class: 'hint', id: 'anim-empty' }, 'Numbered sprites like run_01, run_02 show up here, ready to play.'));
 }
 
+function setSpriteSetting(path, key, value) {
+    const all = { ...(state.settings.spriteSettings || {}) };
+    all[path] = { ...(all[path] || {}), [key]: value };
+    update('spriteSettings', all);
+}
+
+const SIDES = ['left', 'top', 'right', 'bottom'];
+
+function readSlice(inputs) {
+    const slice = Object.fromEntries(SIDES.map((side, idx) => [side, Math.max(0, Math.round(Number(inputs[idx].value) || 0))]));
+    inputs.forEach((input, idx) => {
+        input.value = slice[SIDES[idx]];
+    });
+
+    return slice;
+}
+
+function sliceInputs(sprite, per) {
+    const inputs = SIDES.map((side) => h('input', { type: 'number', min: 0, max: 4096, value: (per.slice && per.slice[side]) || 0, title: side, 'aria-label': side }));
+    for(const input of inputs) {
+        input.addEventListener('change', () => setSpriteSetting(sprite.path, 'slice', readSlice(inputs)));
+    }
+
+    return h('div', { class: 'quad' }, inputs);
+}
+
+function renderSpritePanel() {
+    const box = $('#sprite-panel');
+    const sprite = state.sprites.find((item) => item.id === state.selected);
+    if(!box || box.dataset.id === String(sprite ? sprite.id : '')) {
+        return;
+    }
+
+    box.dataset.id = sprite ? sprite.id : '';
+    if(!sprite) {
+        box.replaceChildren(h('p', { class: 'hint' }, 'Click a sprite to give it its own pivot point or 9-slice borders.'));
+        return;
+    }
+
+    const per = spriteSettingsOf(state.settings, sprite.path);
+    const pivot = h('select', {}, [['', 'Same as the atlas'], ...Object.entries(PIVOTS).map(([key, item]) => [key, item.label])].map(([value, label]) => h('option', { value }, label)));
+    pivot.value = per.pivot || '';
+    pivot.addEventListener('change', () => setSpriteSetting(sprite.path, 'pivot', pivot.value));
+    box.replaceChildren(
+        h('p', { class: 'sprite-panel-name' }, sprite.path),
+        fieldRow('Pivot point', pivot),
+        fieldRow('9-slice', sliceInputs(sprite, per)),
+        h('p', { class: 'hint' }, 'Left, top, right and bottom borders in pixels of the original image. Phaser\'s NineSlice reads them from the atlas by itself. 9-slice sprites never get trimmed.'));
+}
+
 function renderSettings() {
     const groups = GROUPS.map((group) => section(group.title,
         group.fields.map((field) => fieldRow(field.label, CONTROLS[field.type](field))),
@@ -1005,9 +1078,10 @@ function renderSettings() {
     const code = h('pre', { class: 'code', id: 'loader-code' });
     const copy = h('button', { class: 'button', onclick: () => copyText(code.textContent, `Copied the ${codeTitle(state.settings).toLowerCase()} to the clipboard`) }, 'Copy');
     const reset = h('button', { class: 'button flat', title: 'Back to the default settings, the name and linked folder stay', onclick: resetSettings }, 'Reset settings');
-    $('#settings').replaceChildren(...groups, animSection(), section(codeTitle(state.settings), code,
+    $('#settings').replaceChildren(...groups, section('Selected sprite', h('div', { class: 'sprite-panel', id: 'sprite-panel' })), animSection(), section(codeTitle(state.settings), code,
         h('div', { class: 'code-tools' }, copy)), h('div', { class: 'settings-foot' }, reset));
     renderAnimations();
+    renderSpritePanel();
 }
 
 function imageBytes(image) {
@@ -1037,13 +1111,14 @@ async function filesFor(pages, images, settings) {
 // like TexturePacker's scaling variants: same sprites, half the scale, its own pages and data
 async function halfSizeFiles() {
     const settings = { ...state.settings, scale: state.settings.scale * 0.5, name: state.settings.name + '@0.5x' };
-    const items = collect(state.sprites, settings);
+    const sprites = packable(state.sprites, settings);
+    const items = collect(sprites, settings);
     const packed = await packRectsAsync(items, settings);
     if(packed.error) {
         return { files: [], skipped: packed.error };
     }
 
-    const { pages } = assemble(state.sprites, items, packed.pages, settings);
+    const { pages } = assemble(sprites, items, packed.pages, settings);
 
     return { files: await filesFor(pages, renderPages(pages, settings), settings), skipped: '' };
 }
@@ -1159,7 +1234,10 @@ async function writeProject() {
 function saveNow() {
     clearTimeout(saveTimer);
 
-    return serial(writeProject).catch((error) => setStatus(`Couldn't save the project: ${error.message}`, true));
+    return serial(writeProject).then(() => true, (error) => {
+        setStatus(`Couldn't save the project: ${error.message}`, true);
+        return false;
+    });
 }
 
 async function openProject(id) {
@@ -1340,6 +1418,7 @@ async function removeProject(project) {
 }
 
 async function copyProject(project) {
+    await saveNow();
     const made = await serial(() => duplicateProject(project.id)).catch((error) => {
         setStatus(`Couldn't duplicate the project: ${error.message}`, true);
         return null;
@@ -1474,6 +1553,11 @@ function bindDrop() {
     window.addEventListener('drop', (event) => {
         event.preventDefault();
         viewport.classList.remove('drop-target');
+        if($('#projects').open) {
+            setStatus('Close the project list first, then drop the images', true);
+            return;
+        }
+
         fromDrop(event);
     });
 }
@@ -1538,7 +1622,7 @@ function bindKeys() {
         f: focusSelected,
     };
     const ctrlKeys = {
-        s: () => saveNow().then(() => setStatus(state.project ? `Saved "${state.project.name}"` : 'Nothing to save yet')),
+        s: () => saveNow().then((saved) => saved && setStatus(state.project ? `Saved "${state.project.name}"` : 'Nothing to save yet')),
         o: showProjects,
         p: tryPublish,
     };

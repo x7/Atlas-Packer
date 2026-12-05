@@ -1,6 +1,6 @@
 import { pack } from './pack.js';
 import { prepare, frameName, samePixels } from './sprites.js';
-import { blank, blit, stretch, bleed } from './pixels.js';
+import { blank, blit, stretch, bleed, premultiply } from './pixels.js';
 
 export const IMAGE_TYPES = {
     png: { label: 'PNG (lossless)', mime: 'image/png' },
@@ -17,6 +17,16 @@ export const PIVOTS = {
     'bottom-left': { label: 'Bottom left', x: 0, y: 1 },
 };
 
+export function spriteSettingsOf(settings, path) {
+    return (settings.spriteSettings && settings.spriteSettings[path]) || {};
+}
+
+export function sliceOf(per) {
+    const slice = per.slice;
+
+    return slice && (slice.left || slice.top || slice.right || slice.bottom) ? slice : null;
+}
+
 export const APP = { app: 'Atlas Packer', version: '1.0.0', url: 'https://github.com/x7/Atlas-Packer' };
 
 // one item per unique sprite, sized with padding and extrude so the packer only sees rectangles
@@ -24,10 +34,11 @@ export function collect(sprites, settings) {
     const extrude = settings.extrude;
     const items = new Map();
     for (const sprite of sprites) {
-        const prep = prepare(sprite, settings);
+        const sliced = sliceOf(spriteSettingsOf(settings, sprite.path));
+        const prep = prepare(sprite, sliced ? { ...settings, trim: false } : settings);
         const name = frameName(sprite.path, settings);
         let key = settings.dedupe ? prep.hash : 'sprite' + sprite.id;
-        const member = { name, id: sprite.id, prep };
+        const member = { name, id: sprite.id, prep, path: sprite.path };
         const twin = items.get(key);
         if(twin && samePixels(twin.prep, prep)) {
             twin.members.push(member);
@@ -148,6 +159,10 @@ export function renderPage(page, settings) {
         page.frames.forEach((frame) => bleed(out, bleedArea(out, frame, settings), BLEED_LAYERS));
     }
 
+    if(settings.premultiply) {
+        premultiply(out);
+    }
+
     return out;
 }
 
@@ -157,27 +172,39 @@ export function imageName(settings, index, count) {
     return count > 1 || settings.format === 'phaser3' ? `${settings.name}${index}.${ext}` : `${settings.name}.${ext}`;
 }
 
-function frameEntry(frame, member, pivot) {
+function scale9(slice, size, factor) {
+    const [left, top, right, bottom] = [slice.left, slice.top, slice.right, slice.bottom].map((value) => Math.round((value || 0) * factor));
+
+    return { x: left, y: top, w: Math.max(0, size.w - left - right), h: Math.max(0, size.h - top - bottom) };
+}
+
+function frameEntry(frame, member, settings) {
     const { trim, sourceW, sourceH } = member.prep;
+    const crop = settings.trimMode === 'crop';
     const ret = {
         filename: member.name,
         frame: { x: frame.x, y: frame.y, w: trim.width, h: trim.height },
         rotated: false,
-        trimmed: trim.width !== sourceW || trim.height !== sourceH,
-        spriteSourceSize: { x: trim.x, y: trim.y, w: trim.width, h: trim.height },
-        sourceSize: { w: sourceW, h: sourceH },
+        trimmed: !crop && (trim.width !== sourceW || trim.height !== sourceH),
+        spriteSourceSize: crop ? { x: 0, y: 0, w: trim.width, h: trim.height } : { x: trim.x, y: trim.y, w: trim.width, h: trim.height },
+        sourceSize: crop ? { w: trim.width, h: trim.height } : { w: sourceW, h: sourceH },
     };
+    const per = spriteSettingsOf(settings, member.path);
+    const pivot = PIVOTS[per.pivot || settings.pivot];
     if(pivot && pivot.x !== undefined) {
         ret.pivot = { x: pivot.x, y: pivot.y };
+    }
+
+    const slice = sliceOf(per);
+    if(slice) {
+        ret.scale9Borders = scale9(slice, ret.sourceSize, settings.scale || 1);
     }
 
     return ret;
 }
 
 export function pageEntries(page, settings) {
-    const pivot = PIVOTS[settings.pivot];
-
-    return page.frames.flatMap((frame) => frame.members.map((member) => frameEntry(frame, member, pivot)))
+    return page.frames.flatMap((frame) => frame.members.map((member) => frameEntry(frame, member, settings)))
         .sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true }));
 }
 

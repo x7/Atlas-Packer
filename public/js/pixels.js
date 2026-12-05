@@ -59,6 +59,16 @@ export async function decode(file) {
     return ret;
 }
 
+export function premultiply(image) {
+    const { data } = image;
+    for(let idx = 0; idx < data.length; idx += 4) {
+        const alpha = data[idx + 3] / 255;
+        data[idx] = Math.round(data[idx] * alpha);
+        data[idx + 1] = Math.round(data[idx + 1] * alpha);
+        data[idx + 2] = Math.round(data[idx + 2] * alpha);
+    }
+}
+
 export function blank(width, height) {
     return { width, height, data: new Uint8Array(width * height * 4) };
 }

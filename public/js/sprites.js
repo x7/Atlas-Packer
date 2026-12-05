@@ -8,6 +8,18 @@ export function isImage(path) {
     return IMAGE_FILE.test(path) && !path.split('/').some((part) => part.startsWith('.'));
 }
 
+function globRule(glob) {
+    const body = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '§').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/§/g, '.*');
+
+    return new RegExp(`^${body}$`, 'i');
+}
+
+export function ignoreTest(text) {
+    const rules = String(text || '').split(/[,\n]/).map((part) => part.trim()).filter(Boolean).map(globRule);
+
+    return (path) => rules.some((rule) => rule.test(path) || rule.test(path.split('/').pop()));
+}
+
 export function frameName(path, { keepFolders, stripExtension }) {
     const parts = path.split('/').filter(Boolean);
     const name = keepFolders ? parts.join('/') : parts[parts.length - 1];

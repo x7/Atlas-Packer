@@ -159,9 +159,18 @@ function largestPot(value) {
 }
 
 // pot and square pages get rounded up after packing, so shrink the limit first or they end up past the max
+function roundTo4(value, up) {
+    return (up ? Math.ceil(value / 4) : Math.floor(value / 4)) * 4;
+}
+
 function pageLimit(opts) {
     let width = opts.pot ? largestPot(opts.maxWidth) : opts.maxWidth;
     let height = opts.pot ? largestPot(opts.maxHeight) : opts.maxHeight;
+    if(opts.multipleOf4) {
+        width = roundTo4(width, false);
+        height = roundTo4(height, false);
+    }
+
     if(opts.square) {
         width = height = Math.min(width, height);
     }
@@ -177,6 +186,11 @@ function pageSize(frames, options) {
         width = nextPot(width);
         height = nextPot(height);
     }
+    if(options.multipleOf4) {
+        width = roundTo4(width, true);
+        height = roundTo4(height, true);
+    }
+
     if (options.square) {
         width = height = Math.max(width, height);
     }
@@ -218,13 +232,13 @@ function tightest(items, maxWidth, maxHeight, heuristic) {
 }
 
 export function pack(items, options) {
-    const opts = { maxWidth: 2048, maxHeight: 2048, border: 0, padding: 0, pot: false, square: false, fixed: false, heuristic: 'auto', ...options };
+    const opts = { maxWidth: 2048, maxHeight: 2048, border: 0, padding: 0, pot: false, square: false, fixed: false, multipleOf4: false, heuristic: 'auto', ...options };
     const limit = pageLimit(opts);
     const binWidth = limit.width - opts.border * 2 + opts.padding;
     const binHeight = limit.height - opts.border * 2 + opts.padding;
     const tooBig = items.filter((item) => item.width > binWidth || item.height > binHeight);
     if (tooBig.length) {
-        const why = limit.width !== opts.maxWidth || limit.height !== opts.maxHeight ? ` (the biggest ${opts.square ? 'square ' : ''}${opts.pot ? 'power of two ' : ''}page that fits in ${opts.maxWidth}×${opts.maxHeight})` : '';
+        const why = limit.width !== opts.maxWidth || limit.height !== opts.maxHeight ? ` (the biggest ${opts.square ? 'square ' : ''}${opts.pot ? 'power of two ' : ''}${opts.multipleOf4 ? 'multiple of 4 ' : ''}page that fits in ${opts.maxWidth}×${opts.maxHeight})` : '';
         throw new Error(`${tooBig.length} sprite(s) are bigger than the ${limit.width}×${limit.height} page${why}`);
     }
 

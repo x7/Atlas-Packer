@@ -12,7 +12,7 @@ The packing uses the MaxRects algorithm. By default it tries every layout method
 
 You can also set:
 
-* a max page size, power of two sizes or square pages (these always stay inside the max size), or a fixed page size so every page comes out at exactly the max size
+* a max page size, power of two sizes, sizes that divide by 4 (for compressed GPU formats like ETC2, DXT and ASTC) or square pages (these always stay inside the max size), or a fixed page size so every page comes out at exactly the max size
 * padding between sprites and a border around the page
 * extrude, which repeats edge pixels outward so tiles don't get seams
 * scale (100%, 75%, 50% or 25%), with a Smooth or Fast scale mode like TexturePacker's: Fast picks the nearest pixel so pixel art stays crisp with no blended colours

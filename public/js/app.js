@@ -13,7 +13,7 @@ const WATCH_MS = 1500;
 
 const DEFAULTS = {
     name: 'atlas', format: 'phaser3', imageType: 'png', prettyJson: false,
-    maxWidth: 2048, maxHeight: 2048, pot: false, square: false, fixed: false,
+    maxWidth: 2048, maxHeight: 2048, pot: false, square: false, fixed: false, multipleOf4: false,
     heuristic: 'auto', padding: 2, border: 0, extrude: 0,
     scale: 1, scaleMode: 'smooth', trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, halfSize: false, source: '',
 };
@@ -864,7 +864,7 @@ const GROUPS = [
     ] },
     { title: 'Size', fields: [
         { keys: ['maxWidth', 'maxHeight'], label: 'Max page', type: 'size' },
-    ], toggles: [['pot', 'Power of two sizes', 'Pages are 256, 512, 1024 … wide and high'], ['square', 'Square pages'], ['fixed', 'Fixed page size', 'Every page comes out exactly at the max page size instead of shrinking to fit']] },
+    ], toggles: [['pot', 'Power of two sizes', 'Pages are 256, 512, 1024 … wide and high'], ['square', 'Square pages'], ['multipleOf4', 'Multiple of 4 sizes', 'Page width and height divide by 4, which compressed GPU formats like ETC2, DXT and ASTC need'], ['fixed', 'Fixed page size', 'Every page comes out exactly at the max page size instead of shrinking to fit']] },
     { title: 'Layout', fields: [
         { key: 'heuristic', label: 'Algorithm', type: 'select', options: [['auto', 'Best of all (slower)'], ...Object.entries(HEURISTICS)] },
         { key: 'padding', label: 'Padding', type: 'number', min: 0, max: 64 },

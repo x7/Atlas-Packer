@@ -76,7 +76,8 @@
             <div class="canvas-wrap" id="canvas-wrap"><canvas id="page-canvas"></canvas><div class="hover-box" id="hover-box" hidden></div></div>
             <div class="drop-hint" id="drop-hint">
                 <div class="drop-card">
-                    <h2>No sprites loaded</h2>
+                    <h2 id="drop-title">No sprites loaded</h2>
+                    <p class="drop-error" id="drop-error" hidden></p>
                     <p>Drag PNGs or a whole folder anywhere on this window. Folder names become part of the frame names, e.g. hero/run_01.</p>
                     <div class="row">
                         <button class="button dark" data-click="add-files">Add images…</button>

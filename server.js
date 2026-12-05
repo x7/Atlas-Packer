@@ -160,6 +160,16 @@ async function renameProject(request, response, dir, id) {
     send(response, 200, { id: next, folder: path.join(PROJECTS_DIR, next) });
 }
 
+function openPath(target) {
+    const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+    execFile(opener, [target], () => {});
+}
+
+async function revealProject(request, response, dir) {
+    openPath(dir);
+    send(response, 200, { ok: true });
+}
+
 async function deleteProject(request, response, dir) {
     await fsp.rm(dir, { recursive: true, force: true });
     send(response, 200, { ok: true });
@@ -243,6 +253,7 @@ const PROJECT_ACTIONS = {
     'PUT ': putProject,
     'DELETE ': deleteProject,
     'POST rename': renameProject,
+    'POST reveal': revealProject,
 };
 
 async function api(request, response, pathname) {
@@ -336,7 +347,6 @@ server.listen(port, '127.0.0.1', () => {
     console.log('Atlas Packer running at ' + address);
     console.log('Projects folder: ' + PROJECTS_DIR);
     if (argv.includes('--open')) {
-        const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
-        execFile(opener, [address], () => {});
+        openPath(address);
     }
 });

@@ -4,7 +4,7 @@ import { collect, assemble, packRects, renderPage, imageName, findSequences, IMA
 import { FORMATS, dataFiles, loaderCode, codeTitle } from './formats.js';
 import { zip } from './zip.js';
 import { encodePng, toCanvas } from './pixels.js';
-import { listProjects, loadProject, createProject, saveProject, renameProject, deleteProject, putFile, clearOutput, fetchSprite, thumbUrl, watchProject } from './projects.js';
+import { listProjects, loadProject, createProject, saveProject, renameProject, revealProject, deleteProject, putFile, clearOutput, fetchSprite, thumbUrl, watchProject } from './projects.js';
 
 const SETTINGS_KEY = 'atlas-packer:settings';
 const LAST_KEY = 'atlas-packer:last-project';
@@ -438,6 +438,9 @@ function renderPreview() {
     const page = state.result && state.result.pages[state.page];
     const wrap = $('#canvas-wrap');
     $('#drop-hint').hidden = Boolean(source);
+    $('#drop-title').textContent = state.error ? 'Couldn\'t pack these sprites' : 'No sprites loaded';
+    $('#drop-error').textContent = state.error;
+    $('#drop-error').hidden = !state.error;
     wrap.hidden = !source;
     $('#viewport').className = 'viewport bg-' + state.view.background;
     if (!source) {
@@ -1178,6 +1181,7 @@ function projectRow(project) {
         h('div', { class: 'project-text' },
             h('button', { class: 'project-title', onclick: open }, project.name, isOpen ? h('span', { class: 'tag' }, 'open') : null),
             h('span', { class: 'project-meta' }, `projects/${project.id} · ${describeProject(project)}`)),
+        h('button', { class: 'button flat', title: 'Open the project folder in your file manager', onclick: () => revealProject(project.id).catch((error) => setStatus(`Couldn't open the folder: ${error.message}`, true)) }, 'Show folder'),
         h('button', { class: 'button flat', title: 'Delete project folder', onclick: () => removeProject(project) }, 'Delete'));
 }
 

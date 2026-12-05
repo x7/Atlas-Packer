@@ -626,6 +626,18 @@ function showSelected() {
     }
 }
 
+function moveSelection(step) {
+    const rows = [...document.querySelectorAll('.sprite-row')];
+    if(!rows.length) {
+        return;
+    }
+
+    const idx = rows.findIndex((row) => Number(row.dataset.id) === state.selected);
+    const next = rows[idx < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, idx + step))];
+    selectSprite(Number(next.dataset.id));
+    next.scrollIntoView({ block: 'nearest' });
+}
+
 function onCanvasClick(event) {
     const frame = frameAt(event);
     if (!frame) {
@@ -873,27 +885,38 @@ async function halfSizeFiles() {
     const items = collect(state.sprites, settings);
     const packed = await packRectsAsync(items, settings);
     if(packed.error) {
-        setStatus(`Skipped the half size copy: ${packed.error}`, true);
-        return [];
+        return { files: [], skipped: packed.error };
     }
 
     const { pages } = assemble(state.sprites, items, packed.pages, settings);
-    return filesFor(pages, renderPages(pages, settings), settings);
+
+    return { files: await filesFor(pages, renderPages(pages, settings), settings), skipped: '' };
 }
 
 async function outputFiles() {
     const files = await filesFor(state.result.pages, state.pageImages, state.settings);
     if(!state.settings.halfSize) {
-        return files;
+        return { files, skipped: '' };
     }
 
-    return [...files, ...await halfSizeFiles()];
+    const half = await halfSizeFiles();
+
+    return { files: [...files, ...half.files], skipped: half.skipped };
+}
+
+function doneStatus(text, skipped) {
+    if(skipped) {
+        setStatus(`${text}. Skipped the half size copy: ${skipped}`, true);
+        return;
+    }
+
+    setStatus(text);
 }
 
 async function downloadZip() {
-    const files = await outputFiles();
+    const { files, skipped } = await outputFiles();
     save(zip(files), state.settings.name + '.zip');
-    setStatus(`Downloaded ${state.settings.name}.zip: ${files.map((file) => file.name).join(', ')}`);
+    doneStatus(`Downloaded ${state.settings.name}.zip: ${files.map((file) => file.name).join(', ')}`, skipped);
 }
 
 async function downloadImage() {
@@ -1056,13 +1079,13 @@ async function publish() {
         return;
     }
     setStatus('Publishing…');
-    const files = await outputFiles();
+    const { files, skipped } = await outputFiles();
     const { id, folder } = state.project;
     await serial(async () => {
         await clearOutput(id);
         await Promise.all(files.map((file) => putFile(id, 'output', file.name, file.data)));
     });
-    setStatus(`Published ${files.length} files to ${folder}/output`);
+    doneStatus(`Published ${files.length} files to ${folder}/output`, skipped);
 }
 
 function tryPublish() {
@@ -1308,6 +1331,8 @@ function bindKeys() {
         },
         Delete: () => state.selected && removeSprite(state.selected),
         Backspace: () => state.selected && removeSprite(state.selected),
+        ArrowDown: () => moveSelection(1),
+        ArrowUp: () => moveSelection(-1),
         t: toggleTheme,
     };
     const ctrlKeys = {

@@ -53,7 +53,7 @@ To use a different port, run `node server.js --port 3000` instead.
 
 Drag some images or a whole folder onto the window, or use the Add images and Add folder buttons. The atlas packs straight away and updates live whenever you change a setting. You can also paste images with Ctrl+V, like a screenshot or an image copied from an editor; a pasted image whose name is already taken gets a number added (image_2.png).
 
-Hover a sprite on the page to see where it sits, its trimmed size and its offset. Click it to find it in the list on the left. Press Delete or Backspace to remove the selected sprite. The plus and minus keys zoom, 0 fits the page to the window and T switches between dark and light mode.
+Hover a sprite on the page to see where it sits, its trimmed size and its offset. Click it to find it in the list on the left, and double-click a sprite in the list to copy its frame name for your code. Press Delete or Backspace to remove the selected sprite. The plus and minus keys zoom, 0 fits the page to the window and T switches between dark and light mode.
 
 When you're happy with it, click Export .zip to download the atlas, or Publish to write it into the project folder.
 

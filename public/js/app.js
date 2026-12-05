@@ -305,6 +305,10 @@ function setStatus(text, isError = false) {
     $('#status').replaceChildren(h('span', { class: isError ? 'error' : '' }, text));
 }
 
+function copyText(text, message) {
+    return navigator.clipboard.writeText(text).then(() => setStatus(message), () => setStatus('Couldn\'t copy to the clipboard', true));
+}
+
 function formatBytes(pixels) {
     return pixels >= 1e6 ? (pixels / 1e6).toFixed(1) + ' MP' : Math.round(pixels / 1e3) + ' KP';
 }
@@ -346,7 +350,7 @@ function spriteRow(sprite, frameOf) {
         removeSprite(sprite.id);
     };
 
-    return h('div', { class: 'sprite-row' + (state.selected === sprite.id ? ' selected' : ''), 'data-id': sprite.id, title: tip, onclick: () => selectSprite(sprite.id) },
+    return h('div', { class: 'sprite-row' + (state.selected === sprite.id ? ' selected' : ''), 'data-id': sprite.id, title: tip, onclick: () => selectSprite(sprite.id), ondblclick: () => copyText(name, `Copied the frame name ${name}`) },
         h('span', { class: 'sprite-thumb' }, thumb),
         h('span', { class: 'sprite-name' },
             slash ? h('span', { class: 'folder' }, name.slice(0, slash)) : null, name.slice(slash),
@@ -833,7 +837,7 @@ function renderSettings() {
         group.toggles ? h('div', { class: 'toggles' }, group.toggles.map(([key, label, title]) => toggle(key, label, title))) : null,
         group.hint ? h('p', { class: 'hint' }, group.hint) : null));
     const code = h('pre', { class: 'code', id: 'loader-code' });
-    const copy = h('button', { class: 'button', onclick: () => navigator.clipboard.writeText(code.textContent).then(() => setStatus('Copied the Phaser code')) }, 'Copy');
+    const copy = h('button', { class: 'button', onclick: () => copyText(code.textContent, `Copied the ${codeTitle(state.settings).toLowerCase()} to the clipboard`) }, 'Copy');
     $('#settings').replaceChildren(...groups, animSection(), section(codeTitle(state.settings), code,
         h('div', { class: 'code-tools' }, copy)));
     renderAnimations();
@@ -998,9 +1002,8 @@ async function openProject(id) {
     setStatus(`Opening ${project.name}…`);
     const loaded = await Promise.all(project.sprites.map((rel) => fetchSprite(id, rel).then((blob) => loadSprite(blob, rel)).catch(() => null)));
     state.sprites = loaded.filter(Boolean);
+    resetTracking();
     state.uploaded = new Map(state.sprites.map((sprite) => [sprite.path, sprite.id]));
-    state.stamps = new Map();
-    state.removed = new Set();
     state.unreadable = new Set(project.sprites.filter((rel, idx) => !loaded[idx]));
     state.sourceError = '';
     state.loading = false;
@@ -1012,10 +1015,17 @@ async function openProject(id) {
     }
 }
 
+function resetTracking() {
+    state.uploaded = new Map();
+    state.stamps = new Map();
+    state.removed = new Set();
+}
+
 async function newProject() {
     await saveNow();
     state.project = null;
     state.sprites = [];
+    resetTracking();
     state.unreadable = new Set();
     state.selected = null;
     state.fitted = false;

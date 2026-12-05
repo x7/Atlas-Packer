@@ -255,8 +255,8 @@ async function syncFolder(source, target) {
         throw new Error(`can't find the folder ${source}`);
     }
 
-    if (inside(source, path.relative(source, target)) === target) {
-        throw new Error('the linked folder can\'t contain the project itself');
+    if(inside(source, target) || inside(target, source)) {
+        throw new Error('the linked folder and the project can\'t be inside each other');
     }
 
     const from = await imageStamps(source);

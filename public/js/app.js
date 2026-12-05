@@ -170,13 +170,29 @@ function forget(sprites) {
     }
 }
 
-function removeSprite(id) {
-    forget(state.sprites.filter((sprite) => sprite.id === id));
-    state.sprites = state.sprites.filter((sprite) => sprite.id !== id);
-    if (state.selected === id) {
+function removeSprites(ids) {
+    const gone = new Set(ids);
+    forget(state.sprites.filter((sprite) => gone.has(sprite.id)));
+    state.sprites = state.sprites.filter((sprite) => !gone.has(sprite.id));
+    if(gone.has(state.selected)) {
         state.selected = null;
     }
+
     repack();
+}
+
+function removeSprite(id) {
+    removeSprites([id]);
+}
+
+function removeShown() {
+    const shown = filteredSprites();
+    if(!shown.length || !confirm(`Remove the ${shown.length} sprite${shown.length === 1 ? '' : 's'} that match "${filterText()}"?`)) {
+        return;
+    }
+
+    $('#search').value = '';
+    removeSprites(shown.map((sprite) => sprite.id));
 }
 
 let packTimer = null;
@@ -405,6 +421,8 @@ function filteredSprites() {
 
 function renderList() {
     const shown = filteredSprites();
+    $('#remove-shown').hidden = !filterText() || !shown.length;
+    $('#remove-shown').textContent = `Remove ${shown.length}`;
     $('#sprite-count').textContent = state.sprites.length ? String(state.sprites.length) : '';
     if (!state.sprites.length) {
         $('#sprite-list').replaceChildren(h('div', { class: 'list-empty' }, 'No sprites yet.'));
@@ -1366,6 +1384,7 @@ function bindButtons() {
         '#download-data': downloadData,
         '#publish': tryPublish,
         '#theme': toggleTheme,
+        '#remove-shown': removeShown,
     };
     for (const [selector, run] of Object.entries(clicks)) {
         $(selector).addEventListener('click', run);

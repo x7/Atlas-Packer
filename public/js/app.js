@@ -118,6 +118,41 @@ function fromInput(input, folder) {
     addFiles(entries);
 }
 
+function freePath(name, taken) {
+    const dot = name.lastIndexOf('.');
+    const base = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : '';
+    let idx = 1;
+    let path = name;
+    while(taken.has(path)) {
+        idx++;
+        path = `${base}_${idx}${ext}`;
+    }
+
+    return path;
+}
+
+function fromPaste(event) {
+    if(/^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName) || $('#projects').open) {
+        return;
+    }
+
+    const files = [...event.clipboardData.files].filter(isImage);
+    if(!files.length) {
+        return;
+    }
+
+    event.preventDefault();
+    const taken = new Set(state.sprites.map((sprite) => sprite.path));
+    const entries = files.map((file) => {
+        const path = freePath(file.name || 'pasted.png', taken);
+        taken.add(path);
+
+        return { file, path };
+    });
+    addFiles(entries);
+}
+
 async function fromDrop(event) {
     const items = [...event.dataTransfer.items].map((item) => item.webkitGetAsEntry && item.webkitGetAsEntry()).filter(Boolean);
     if (!items.length) {
@@ -1020,6 +1055,10 @@ async function publish() {
     setStatus(`Published ${files.length} files to ${folder}/output`);
 }
 
+function tryPublish() {
+    return publish().catch((error) => setStatus(`Couldn't publish: ${error.message}`, true));
+}
+
 function renderProjectName() {
     $('#project-name').textContent = state.project ? state.project.name : 'Untitled';
     $('#project-name').classList.toggle('unsaved', !state.project);
@@ -1233,7 +1272,7 @@ function bindButtons() {
         '#download-zip': downloadZip,
         '#download-image': downloadImage,
         '#download-data': downloadData,
-        '#publish': publish,
+        '#publish': tryPublish,
         '#theme': toggleTheme,
     };
     for (const [selector, run] of Object.entries(clicks)) {
@@ -1245,6 +1284,7 @@ function bindButtons() {
     $('#file-input').addEventListener('change', () => fromInput($('#file-input'), false));
     $('#folder-input').addEventListener('change', () => fromInput($('#folder-input'), true));
     $('#search').addEventListener('input', renderList);
+    window.addEventListener('paste', fromPaste);
 }
 
 function bindKeys() {
@@ -1263,7 +1303,7 @@ function bindKeys() {
     const ctrlKeys = {
         s: () => saveNow().then(() => setStatus(state.project ? `Saved "${state.project.name}"` : 'Nothing to save yet')),
         o: showProjects,
-        p: publish,
+        p: tryPublish,
     };
     window.addEventListener('keydown', (event) => {
         const ctrlRun = (event.ctrlKey || event.metaKey) && ctrlKeys[event.key.toLowerCase()];

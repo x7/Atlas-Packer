@@ -96,7 +96,7 @@ function withoutRoot(path) {
 }
 
 async function addFiles(entries) {
-    const images = entries.filter(({ file }) => isImage(file));
+    const images = entries.filter(({ path }) => isImage(path));
     const skipped = entries.length - images.length;
     setStatus(`Loading ${images.length} image${images.length === 1 ? '' : 's'}…`);
     const loaded = await Promise.all(images.map(({ file, path }) => loadSprite(file, path).catch(() => null)));
@@ -137,7 +137,7 @@ function fromPaste(event) {
         return;
     }
 
-    const files = [...event.clipboardData.files].filter(isImage);
+    const files = [...event.clipboardData.files].filter((file) => /^image\//.test(file.type));
     if(!files.length) {
         return;
     }
@@ -145,7 +145,7 @@ function fromPaste(event) {
     event.preventDefault();
     const taken = new Set(state.sprites.map((sprite) => sprite.path));
     const entries = files.map((file) => {
-        const path = freePath(file.name || 'pasted.png', taken);
+        const path = freePath(isImage(file.name) ? file.name : 'pasted.png', taken);
         taken.add(path);
 
         return { file, path };
@@ -426,9 +426,17 @@ function fitZoom() {
     state.zoom = Math.max(0.05, Math.min(4, fit));
 }
 
-function setZoom(value) {
+function setZoom(value, anchor) {
+    const view = $('#viewport').getBoundingClientRect();
+    const spot = anchor || { x: view.left + view.width / 2, y: view.top + view.height / 2 };
+    const before = $('#canvas-wrap').getBoundingClientRect();
+    const old = state.zoom;
     state.zoom = Math.max(0.05, Math.min(16, value));
     renderPreview();
+
+    const after = $('#canvas-wrap').getBoundingClientRect();
+    $('#viewport').scrollLeft += after.left + (spot.x - before.left) / old * state.zoom - spot.x;
+    $('#viewport').scrollTop += after.top + (spot.y - before.top) / old * state.zoom - spot.y;
 }
 
 // the wrap is the full zoomed size so scrolling works, the canvas only covers what's on screen.
@@ -1271,7 +1279,7 @@ function bindView() {
             return;
         }
         event.preventDefault();
-        setZoom(state.zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15));
+        setZoom(state.zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15), { x: event.clientX, y: event.clientY });
     }, { passive: false });
 }
 

@@ -10,10 +10,10 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const TYPES = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
     '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp',
-    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.bmp': 'image/bmp',
+    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.bmp': 'image/bmp', '.avif': 'image/avif',
 };
 
-const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 
 const argv = process.argv.slice(2);
 

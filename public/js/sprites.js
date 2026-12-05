@@ -1,11 +1,11 @@
 import { decode, scale, toCanvas } from './pixels.js';
 
-const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 
 let nextId = 1;
 
-export function isImage(file) {
-    return IMAGE_FILE.test(file.name) || /^image\//.test(file.type);
+export function isImage(path) {
+    return IMAGE_FILE.test(path);
 }
 
 export function frameName(path, { keepFolders, stripExtension }) {

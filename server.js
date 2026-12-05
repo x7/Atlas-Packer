@@ -289,7 +289,35 @@ function decodePath(url) {
     }
 }
 
+function hostOf(value) {
+    try {
+        return new URL('http://' + value).hostname;
+    } catch {
+        return '';
+    }
+}
+
+const LOCAL_HOSTS = ['127.0.0.1', 'localhost', '[::1]'];
+
+function trusted(request) {
+    if(!LOCAL_HOSTS.includes(hostOf(request.headers.host || ''))) {
+        return false;
+    }
+
+    const origin = request.headers.origin;
+    if(!origin) {
+        return true;
+    }
+
+    return origin === `http://${request.headers.host}`;
+}
+
 const server = http.createServer((request, response) => {
+    if(!trusted(request)) {
+        fail(response, 403, 'only this computer can use Atlas Packer');
+        return;
+    }
+
     const pathname = decodePath(request.url);
     if(pathname === null) {
         fail(response, 400, 'bad url');

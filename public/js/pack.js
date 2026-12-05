@@ -218,7 +218,7 @@ function tightest(items, maxWidth, maxHeight, heuristic) {
 }
 
 export function pack(items, options) {
-    const opts = { maxWidth: 2048, maxHeight: 2048, border: 0, padding: 0, pot: false, square: false, heuristic: 'auto', ...options };
+    const opts = { maxWidth: 2048, maxHeight: 2048, border: 0, padding: 0, pot: false, square: false, fixed: false, heuristic: 'auto', ...options };
     const limit = pageLimit(opts);
     const binWidth = limit.width - opts.border * 2 + opts.padding;
     const binHeight = limit.height - opts.border * 2 + opts.padding;
@@ -234,7 +234,7 @@ export function pack(items, options) {
         const fill = tightest(remaining, binWidth, binHeight, opts.heuristic) || bestFill(remaining, binWidth, binHeight, opts.heuristic);
         const placed = new Set(fill.frames.map((frame) => frame.item));
         const frames = fill.frames.map((frame) => ({ ...frame, x: frame.x + opts.border, y: frame.y + opts.border }));
-        pages.push({ ...pageSize(fill.frames, opts), frames });
+        pages.push({ ...(opts.fixed ? limit : pageSize(fill.frames, opts)), frames });
         remaining = remaining.filter((item) => !placed.has(item));
     }
 

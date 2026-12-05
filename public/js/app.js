@@ -701,7 +701,51 @@ function moveSelection(step) {
     next.scrollIntoView({ block: 'nearest' });
 }
 
+const pan = { space: false, drag: null };
+
+function bindPan() {
+    const view = $('#viewport');
+    window.addEventListener('keydown', (event) => {
+        if(event.code !== 'Space' || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(event.target.tagName)) {
+            return;
+        }
+
+        event.preventDefault();
+        pan.space = true;
+        view.classList.add('pan');
+    });
+    window.addEventListener('keyup', (event) => {
+        if(event.code === 'Space') {
+            pan.space = false;
+            view.classList.remove('pan');
+        }
+    });
+    view.addEventListener('mousedown', (event) => {
+        if(event.button !== 1 && !(event.button === 0 && pan.space)) {
+            return;
+        }
+
+        event.preventDefault();
+        pan.drag = { x: event.clientX, y: event.clientY, left: view.scrollLeft, top: view.scrollTop };
+    });
+    window.addEventListener('mousemove', (event) => {
+        if(!pan.drag) {
+            return;
+        }
+
+        view.scrollLeft = pan.drag.left - (event.clientX - pan.drag.x);
+        view.scrollTop = pan.drag.top - (event.clientY - pan.drag.y);
+    });
+    window.addEventListener('mouseup', () => {
+        pan.drag = null;
+    });
+}
+
 function onCanvasClick(event) {
+    if(pan.space) {
+        return;
+    }
+
     const frame = frameAt(event);
     if (!frame) {
         return;
@@ -1139,9 +1183,16 @@ async function newProject() {
 
 async function reopenLast() {
     const last = store.get(LAST_KEY, {}).id;
-    if (last) {
+    const list = last ? await fetchList() : null;
+    const found = Boolean(list) && list.projects.some((project) => project.id === last);
+    if(list && !list.offline && !found) {
+        store.set(LAST_KEY, {});
+    }
+
+    if(found) {
         await openProject(last);
     }
+
     renderRecent();
 }
 
@@ -1554,6 +1605,7 @@ function watchDisk() {
 
 renderSettings();
 bindView();
+bindPan();
 bindDrop();
 bindButtons();
 bindKeys();

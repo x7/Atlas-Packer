@@ -130,6 +130,9 @@ button, input, select { font: inherit; color: inherit; }
 .search:hover { border-color: var(--line); }
 .search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .count { font: 12px var(--mono); color: var(--faint); }
+.sort { height: 30px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius); background: var(--field); outline: none; font-size: 12px; }
+.sort:hover { border-color: var(--line); }
+.sort option { background: var(--pane); color: var(--text); }
 
 .list-head, .sprite-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto 18px; align-items: center; gap: 8px; padding: 0 8px 0 12px; }
 .list-head {

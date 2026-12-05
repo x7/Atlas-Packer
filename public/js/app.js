@@ -55,7 +55,7 @@ const store = {
 const state = {
     sprites: [],
     settings: store.get(SETTINGS_KEY, DEFAULTS),
-    view: store.get(VIEW_KEY, { background: 'checker', outlines: true, closed: [] }),
+    view: store.get(VIEW_KEY, { background: 'checker', outlines: true, closed: [], sort: 'name' }),
     result: null,
     pageImages: [],
     page: 0,
@@ -433,8 +433,13 @@ function filteredSprites() {
     return state.sprites.filter((sprite) => !filter || sprite.path.toLowerCase().includes(filter));
 }
 
+const SORTS = {
+    name: () => 0,
+    size: (a, b) => b.width * b.height - a.width * a.height,
+};
+
 function renderList() {
-    const shown = filteredSprites();
+    const shown = filteredSprites().sort(SORTS[state.view.sort] || SORTS.name);
     $('#remove-shown').hidden = !filterText() || !shown.length;
     $('#remove-shown').textContent = `Remove ${shown.length}`;
     $('#sprite-count').textContent = state.sprites.length ? String(state.sprites.length) : '';
@@ -1459,6 +1464,12 @@ function bindButtons() {
     }
     $('#file-input').addEventListener('change', () => fromInput($('#file-input'), false));
     $('#folder-input').addEventListener('change', () => fromInput($('#folder-input'), true));
+    $('#sort').value = state.view.sort || 'name';
+    $('#sort').addEventListener('change', () => {
+        state.view.sort = $('#sort').value;
+        store.set(VIEW_KEY, state.view);
+        renderList();
+    });
     $('#search').addEventListener('input', () => {
         renderList();
         queueDraw();

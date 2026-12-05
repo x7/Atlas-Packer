@@ -5,7 +5,7 @@ const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 let nextId = 1;
 
 export function isImage(path) {
-    return IMAGE_FILE.test(path);
+    return IMAGE_FILE.test(path) && !path.split('/').some((part) => part.startsWith('.'));
 }
 
 export function frameName(path, { keepFolders, stripExtension }) {

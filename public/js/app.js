@@ -393,9 +393,18 @@ const framesByName = perResult(() => {
 
 const animSequences = perResult(() => findSequences([...framesByName().keys()]));
 
+function filterText() {
+    return $('#search').value.trim().toLowerCase();
+}
+
+function filteredSprites() {
+    const filter = filterText();
+
+    return state.sprites.filter((sprite) => !filter || sprite.path.toLowerCase().includes(filter));
+}
+
 function renderList() {
-    const filter = $('#search').value.trim().toLowerCase();
-    const shown = state.sprites.filter((sprite) => !filter || sprite.path.toLowerCase().includes(filter));
+    const shown = filteredSprites();
     $('#sprite-count').textContent = state.sprites.length ? String(state.sprites.length) : '';
     if (!state.sprites.length) {
         $('#sprite-list').replaceChildren(h('div', { class: 'list-empty' }, 'No sprites yet.'));
@@ -495,7 +504,7 @@ function drawVisible() {
     ctx.imageSmoothingEnabled = zoom < 1;
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, -area.x * dpr, -area.y * dpr);
     ctx.drawImage(source, 0, 0);
-    if (state.view.outlines) {
+    if (state.view.outlines || filterText()) {
         ctx.setTransform(dpr, 0, 0, dpr, -area.x * dpr, -area.y * dpr);
         drawOutlines(ctx, page, zoom, area);
     }
@@ -516,8 +525,9 @@ function queueDraw() {
 }
 
 function drawOutlines(ctx, page, zoom, area) {
-    ctx.strokeStyle = 'rgba(240, 166, 60, 0.75)';
+    const hits = new Set(filterText() ? filteredSprites().map((sprite) => sprite.id) : []);
     ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(70, 150, 255, 0.3)';
     for (const frame of page.frames) {
         const { width, height } = frame.prep.trim;
         const x = Math.round(frame.x * zoom);
@@ -529,6 +539,16 @@ function drawOutlines(ctx, page, zoom, area) {
             continue;
         }
 
+        const hit = frame.ids.some((id) => hits.has(id));
+        if(!hit && !state.view.outlines) {
+            continue;
+        }
+
+        if(hit) {
+            ctx.fillRect(x, y, w, h);
+        }
+
+        ctx.strokeStyle = hit ? 'rgb(70, 150, 255)' : 'rgba(240, 166, 60, 0.75)';
         ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
     }
 }
@@ -1340,7 +1360,10 @@ function bindButtons() {
     }
     $('#file-input').addEventListener('change', () => fromInput($('#file-input'), false));
     $('#folder-input').addEventListener('change', () => fromInput($('#folder-input'), true));
-    $('#search').addEventListener('input', renderList);
+    $('#search').addEventListener('input', () => {
+        renderList();
+        queueDraw();
+    });
     window.addEventListener('paste', fromPaste);
 }
 

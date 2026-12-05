@@ -131,14 +131,36 @@ async function getProject(request, response, dir, id) {
     send(response, 200, { ...meta, id, folder: dir });
 }
 
+function sameMeta(a, b) {
+    const pick = (meta) => JSON.stringify([meta.name, meta.created, meta.settings, meta.summary, meta.sprites]);
+
+    return pick(a) === pick(b);
+}
+
+async function sameThumb(dir, thumb) {
+    if(!thumb) {
+        return true;
+    }
+
+    const prev = await fsp.readFile(path.join(dir, 'thumb.png')).catch(() => null);
+
+    return Boolean(prev) && prev.equals(thumb);
+}
+
 async function putProject(request, response, dir, id) {
     const body = JSON.parse(await readBody(request));
     const old = await readJson(path.join(dir, 'project.json')).catch(() => null);
     await fsp.mkdir(dir, { recursive: true });
+    const thumb = body.thumb ? Buffer.from(body.thumb.replace(/^data:[^,]*,/, ''), 'base64') : null;
     const meta = { name: body.name, created: body.created, updated: Date.now(), settings: body.settings, summary: body.summary, sprites: body.sprites };
+    const unchanged = old && sameMeta(old, meta) && await sameThumb(dir, thumb);
+    if(unchanged) {
+        meta.updated = old.updated;
+    }
+
     await fsp.writeFile(path.join(dir, 'project.json'), JSON.stringify(meta, null, 2));
-    if (body.thumb) {
-        await fsp.writeFile(path.join(dir, 'thumb.png'), Buffer.from(body.thumb.replace(/^data:[^,]*,/, ''), 'base64'));
+    if (thumb && !unchanged) {
+        await fsp.writeFile(path.join(dir, 'thumb.png'), thumb);
     }
     await pruneSprites(dir, old && old.sprites ? old.sprites : [], body.sprites);
     send(response, 200, { id, folder: dir });

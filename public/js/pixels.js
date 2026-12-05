@@ -39,10 +39,20 @@ function readCanvas(bitmap) {
     return new Uint8Array(ctx.getImageData(0, 0, bitmap.width, bitmap.height).data.buffer);
 }
 
+function fitsTexture(ctx, bitmap) {
+    if(!ctx || ctx.isContextLost()) {
+        return false;
+    }
+
+    const max = ctx.getParameter(ctx.MAX_TEXTURE_SIZE);
+
+    return bitmap.width <= max && bitmap.height <= max;
+}
+
 export async function decode(file) {
     const bitmap = await createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
     const ctx = webgl();
-    const data = ctx ? readTexture(ctx, bitmap) : readCanvas(bitmap);
+    const data = fitsTexture(ctx, bitmap) ? readTexture(ctx, bitmap) : readCanvas(bitmap);
     const ret = { width: bitmap.width, height: bitmap.height, data };
     bitmap.close();
 

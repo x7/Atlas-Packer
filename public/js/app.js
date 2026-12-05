@@ -668,6 +668,17 @@ function update(key, value) {
     repack();
 }
 
+function resetSettings() {
+    if(!confirm('Put every setting back to its default? The atlas name and linked folder stay.')) {
+        return;
+    }
+
+    state.settings = { ...DEFAULTS, name: state.settings.name, source: state.settings.source };
+    store.set(SETTINGS_KEY, state.settings);
+    renderSettings();
+    repack();
+}
+
 function numberInput(key, min, max) {
     const input = h('input', { type: 'number', min, max, value: state.settings[key] });
     input.addEventListener('change', () => {
@@ -861,8 +872,9 @@ function renderSettings() {
         group.hint ? h('p', { class: 'hint' }, group.hint) : null));
     const code = h('pre', { class: 'code', id: 'loader-code' });
     const copy = h('button', { class: 'button', onclick: () => copyText(code.textContent, `Copied the ${codeTitle(state.settings).toLowerCase()} to the clipboard`) }, 'Copy');
+    const reset = h('button', { class: 'button flat', title: 'Back to the default settings, the name and linked folder stay', onclick: resetSettings }, 'Reset settings');
     $('#settings').replaceChildren(...groups, animSection(), section(codeTitle(state.settings), code,
-        h('div', { class: 'code-tools' }, copy)));
+        h('div', { class: 'code-tools' }, copy)), h('div', { class: 'settings-foot' }, reset));
     renderAnimations();
 }
 

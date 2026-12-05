@@ -21,6 +21,8 @@ You can also set:
 * a half size copy, like TexturePacker's scaling variants: the zip and Publish also get `atlas@0.5x` pages and data packed at half the scale, for phones and low-res screens
 * reduce border artifacts, which gives the clear pixels around each sprite its edge colour so smoothed or scaled sprites don't get dark outlines (nothing visible changes)
 
+Reset settings at the bottom of the settings panel puts everything back to the defaults, but keeps the atlas name and linked folder.
+
 PNG output is lossless. Browsers quietly change the colour of half transparent pixels when you draw on a canvas, so the packer reads the images and writes the PNG itself to keep every pixel exactly as it was. WebP is there too if you want smaller files and don't mind a little loss.
 
 You can export as a Phaser 3 multiatlas, or as TexturePacker style JSON Hash or JSON Array. There are also exports for other engines:

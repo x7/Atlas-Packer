@@ -679,11 +679,13 @@ function placeBox(frame) {
     box.style.height = frame.prep.trim.height * scale + 'px';
 }
 
-function describe(frame) {
-    const { trim, sourceW, sourceH } = frame.prep;
-    const extra = frame.names.length > 1 ? `  ·  also ${frame.names.slice(1).join(', ')}` : '';
+function describe(frame, id) {
+    const member = frame.members.find((item) => item.id === id) || frame.members[0];
+    const { trim, sourceW, sourceH } = member.prep;
+    const others = frame.names.filter((name) => name !== member.name);
+    const extra = others.length ? `  ·  also ${others.join(', ')}` : '';
 
-    return `${frame.names[0]}  ·  frame ${frame.x}, ${frame.y}, ${trim.width}×${trim.height}  ·  source ${sourceW}×${sourceH}, offset ${trim.x}, ${trim.y}${extra}`;
+    return `${member.name}  ·  frame ${frame.x}, ${frame.y}, ${trim.width}×${trim.height}  ·  source ${sourceW}×${sourceH}, offset ${trim.x}, ${trim.y}${extra}`;
 }
 
 function onHover(event) {
@@ -715,7 +717,7 @@ function showSelected() {
     const frame = state.selected ? framesBySprite().get(state.selected) : null;
     placeBox(frame && frame.page === state.page ? frame : null);
     if (frame) {
-        setStatus(describe(frame));
+        setStatus(describe(frame, state.selected));
     }
 }
 

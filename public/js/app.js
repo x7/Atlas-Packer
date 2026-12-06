@@ -12,7 +12,7 @@ const VIEW_KEY = 'atlas-packer:view';
 const WATCH_MS = 1500;
 
 const DEFAULTS = {
-    name: 'atlas', format: 'phaser3', imageType: 'png', prettyJson: false,
+    name: 'atlas', format: 'phaser3', imageType: 'png', quality: 92, prettyJson: false,
     maxWidth: 2048, maxHeight: 2048, pot: false, square: false, fixed: false, multipleOf4: false,
     heuristic: 'auto', padding: 2, border: 0, extrude: 0,
     scale: 1, scaleMode: 'smooth', trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, halfSize: false, source: '',
@@ -811,7 +811,7 @@ function onCanvasClick(event) {
 function update(key, value) {
     state.settings = { ...state.settings, [key]: value };
     store.set(SETTINGS_KEY, state.settings);
-    if(key === 'format') {
+    if(key === 'format' || key === 'imageType') {
         renderSettings();
     }
 
@@ -880,6 +880,7 @@ const GROUPS = [
         { key: 'name', label: 'Name', type: 'text' },
         { key: 'format', label: 'Data format', type: 'select', options: Object.entries(FORMATS).map(([key, format]) => [key, format.label]) },
         { key: 'imageType', label: 'Image format', type: 'select', options: Object.entries(IMAGE_TYPES).map(([key, type]) => [key, type.label]) },
+        { key: 'quality', label: 'Quality', type: 'number', min: 1, max: 100, when: (settings) => imageType(settings).lossy },
     ], toggles: [
         ['prettyJson', 'Readable JSON (indented)'],
         ['premultiply', 'Premultiply alpha', 'For Spine and engines that want premultiplied textures. Phaser does this by itself, so leave it off there'],
@@ -1075,7 +1076,7 @@ function renderSpritePanel() {
 
 function renderSettings() {
     const groups = GROUPS.map((group) => section(group.title,
-        group.fields.map((field) => fieldRow(field.label, CONTROLS[field.type](field))),
+        group.fields.filter((field) => !field.when || field.when(state.settings)).map((field) => fieldRow(field.label, CONTROLS[field.type](field))),
         group.toggles ? h('div', { class: 'toggles' }, group.toggles.map(([key, label, title]) => toggle(key, label, title))) : null,
         group.hint ? h('p', { class: 'hint' }, group.hint) : null));
     const code = h('pre', { class: 'code', id: 'loader-code' });
@@ -1089,11 +1090,11 @@ function renderSettings() {
 
 function imageBytes(image) {
     const type = imageType(state.settings);
-    if(!type.quality) {
+    if(!type.lossy) {
         return encodePng(image);
     }
 
-    return new Promise((resolve) => image.canvas.toBlob(resolve, type.mime, type.quality)).then((blob) => blob.arrayBuffer()).then((buffer) => new Uint8Array(buffer));
+    return new Promise((resolve) => image.canvas.toBlob(resolve, type.mime, (state.settings.quality || DEFAULTS.quality) / 100)).then((blob) => blob.arrayBuffer()).then((buffer) => new Uint8Array(buffer));
 }
 
 function save(blob, name) {

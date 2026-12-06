@@ -4,8 +4,8 @@ import { blank, blit, stretch, bleed, premultiply } from './pixels.js';
 
 export const IMAGE_TYPES = {
     png: { label: 'PNG (lossless)', mime: 'image/png', ext: 'png' },
-    webp: { label: 'WebP (lossy, smaller)', mime: 'image/webp', ext: 'webp', quality: 0.92 },
-    jpg: { label: 'JPEG (no transparency)', mime: 'image/jpeg', ext: 'jpg', quality: 0.92 },
+    webp: { label: 'WebP (lossy, smaller)', mime: 'image/webp', ext: 'webp', lossy: true },
+    jpg: { label: 'JPEG (no transparency)', mime: 'image/jpeg', ext: 'jpg', lossy: true },
 };
 
 // Phaser reads frame.pivot and uses it as the default origin for anything using that frame

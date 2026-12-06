@@ -16,7 +16,7 @@ const DEFAULTS = {
     maxWidth: 2048, maxHeight: 2048, pot: false, square: false, fixed: false, multipleOf4: false,
     heuristic: 'auto', padding: 2, border: 0, extrude: 0,
     scale: 1, scaleMode: 'smooth', trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, halfSize: false, source: '',
-    trimMode: 'trim', premultiply: false, ignore: '', spriteSettings: {},
+    trimMode: 'trim', trimMargin: 0, premultiply: false, ignore: '', spriteSettings: {},
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -896,6 +896,7 @@ const GROUPS = [
         { key: 'scale', label: 'Scale', type: 'select', numeric: true, options: [[1, '100%'], [0.75, '75%'], [0.5, '50%'], [0.25, '25%']] },
         { key: 'scaleMode', label: 'Scale mode', type: 'select', options: [['smooth', 'Smooth'], ['fast', 'Fast (pixel art)']] },
         { key: 'trimMode', label: 'Trim mode', type: 'select', options: [['trim', 'Trim (keep offsets)'], ['crop', 'Crop (drop offsets)']] },
+        { key: 'trimMargin', label: 'Trim margin', type: 'number', min: 0, max: 16 },
         { key: 'threshold', label: 'Alpha cut-off', type: 'number', min: 0, max: 254 },
         { key: 'ignore', label: 'Ignore', type: 'path', placeholder: '*_old.png, temp/*' },
         { key: 'pivot', label: 'Pivot point', type: 'select', options: Object.entries(PIVOTS).map(([key, pivot]) => [key, pivot.label]) },
@@ -905,7 +906,7 @@ const GROUPS = [
         ['bleed', 'Reduce border artifacts', 'Clear pixels around each sprite take its edge colour, so smoothed or scaled sprites don\'t get dark outlines'],
         ['keepFolders', 'Keep folder names (hero/run_01)'],
         ['stripExtension', 'Drop file extensions from names'],
-    ], hint: 'Crop drops the empty space for good, the frame becomes the trimmed size. Ignore takes file patterns like *_old.png or temp/**, separated by commas.' },
+    ], hint: 'Crop drops the empty space for good, the frame becomes the trimmed size. Trim margin keeps that many clear pixels around each trimmed sprite. Ignore takes file patterns like *_old.png or temp/**, separated by commas.' },
     { title: 'Linked folder', fields: [
         { key: 'source', label: 'Folder', type: 'path', placeholder: '/home/you/game/art' },
     ], hint: 'Optional. The atlas follows this folder: new, edited and deleted images show up by themselves. Without one, the project\'s own sprites/ folder is watched.' },

@@ -20,6 +20,7 @@ You can also set:
 * a pivot point, like bottom center for characters, which Phaser uses as the sprite's origin so you don't have to call `setOrigin` yourself
 * a half size copy, like TexturePacker's scaling variants: the zip and Publish also get `atlas@0.5x` pages and data packed at half the scale, for phones and low-res screens
 * a trim mode: Crop drops the offsets so every frame is just its trimmed size, like TexturePacker's Crop, flush position
+* a trim margin, like TexturePacker's, which keeps a few clear pixels around each trimmed sprite for smooth edges or outline and glow shaders
 * premultiplied alpha, for Spine and engines that want it (Phaser premultiplies by itself, so leave it off there)
 * ignore patterns like `*_old.png` or `temp/**` for files that shouldn't go in the atlas
 * reduce border artifacts, which gives the clear pixels around each sprite its edge colour so smoothed or scaled sprites don't get dark outlines (nothing visible changes)

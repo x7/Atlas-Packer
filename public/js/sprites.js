@@ -103,14 +103,30 @@ export function samePixels(a, b) {
     return true;
 }
 
-export function prepare(sprite, { scale: factor = 1, scaleMode = 'smooth', trim = true, threshold = 0 }) {
-    const key = `${factor}|${scaleMode}|${trim}|${threshold}`;
+function grow(bounds, margin, width, height) {
+    const x = Math.max(0, bounds.x - margin);
+    const y = Math.max(0, bounds.y - margin);
+
+    return { x, y, width: Math.min(width, bounds.x + bounds.width + margin) - x, height: Math.min(height, bounds.y + bounds.height + margin) - y };
+}
+
+function trimBounds(image, threshold, margin) {
+    const found = opaqueBounds(image.data, image.width, image.height, threshold);
+    if(!found) {
+        return { x: 0, y: 0, width: 1, height: 1 };
+    }
+
+    return grow(found, margin, image.width, image.height);
+}
+
+export function prepare(sprite, { scale: factor = 1, scaleMode = 'smooth', trim = true, threshold = 0, trimMargin = 0 }) {
+    const key = `${factor}|${scaleMode}|${trim}|${threshold}|${trimMargin}`;
     if (sprite.cache.has(key)) {
         return sprite.cache.get(key);
     }
     const image = factor === 1 ? sprite.image : scale(sprite.image, factor, scaleMode);
     const { width, height } = image;
-    const bounds = trim ? opaqueBounds(image.data, width, height, threshold) || { x: 0, y: 0, width: 1, height: 1 } : { x: 0, y: 0, width, height };
+    const bounds = trim ? trimBounds(image, threshold, trimMargin) : { x: 0, y: 0, width, height };
     const ret = { image, sourceW: width, sourceH: height, trim: bounds, hash: fingerprint(image, bounds) };
     sprite.cache.set(key, ret);
 

@@ -68,6 +68,7 @@ const state = {
     uploaded: new Map(),
     stamps: new Map(),
     removed: new Set(),
+    broken: new Map(),
     unreadable: new Set(),
     sourceError: '',
     loading: false,
@@ -1280,6 +1281,7 @@ function resetTracking() {
     state.uploaded = new Map();
     state.stamps = new Map();
     state.removed = new Set();
+    state.broken = new Map();
 }
 
 async function newProject() {
@@ -1660,7 +1662,7 @@ function diskChanges(files) {
     const onDisk = new Map(files);
     const byPath = new Map(state.sprites.map((sprite) => [sprite.path, sprite]));
     const changed = files.filter(([rel, stamp]) => {
-        if(state.removed.has(rel)) {
+        if(state.removed.has(rel) || state.broken.get(rel) === stamp) {
             return false;
         }
 
@@ -1725,6 +1727,7 @@ async function checkDisk() {
     showSourceError(disk.error);
     const onDisk = new Set(disk.files.map(([rel]) => rel));
     state.unreadable = new Set([...state.unreadable].filter((rel) => onDisk.has(rel)));
+    state.broken = new Map([...state.broken].filter(([rel]) => onDisk.has(rel)));
     const { changed, gone } = diskChanges(disk.files);
     if(!changed.length && !gone.length) {
         return;
@@ -1739,8 +1742,22 @@ async function checkDisk() {
     }
 
     const fresh = loaded.filter(Boolean);
-    await applyDisk(fresh, gone);
-    setStatus(`Picked up ${fresh.length + gone.length} change${fresh.length + gone.length === 1 ? '' : 's'} from the sprites folder`);
+    const broken = changed.filter((_, idx) => !loaded[idx]);
+    broken.forEach(([rel, stamp]) => state.broken.set(rel, stamp));
+    if(fresh.length || gone.length) {
+        await applyDisk(fresh, gone);
+    }
+
+    setStatus(diskStatus(fresh.length + gone.length, broken.map(([rel]) => rel)), broken.length > 0);
+}
+
+function diskStatus(count, broken) {
+    const text = count ? `Picked up ${count} change${count === 1 ? '' : 's'} from the sprites folder` : '';
+    if(!broken.length) {
+        return text;
+    }
+
+    return text ? `${text}. Couldn't read ${broken.join(', ')}` : `Couldn't read ${broken.join(', ')} from the sprites folder`;
 }
 
 function watchDisk() {

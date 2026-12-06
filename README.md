@@ -39,9 +39,9 @@ You can export as a Phaser 3 multiatlas, or as TexturePacker style JSON Hash or 
 * Unity `.tpsheet`, which needs the free TexturePacker Importer from the Asset Store
 * CSS sprites, one class per sprite
 
-The settings panel shows the code to load whichever one you picked. For Phaser, if you have numbered frames like `run_01` and `run_02`, it writes the animation code for you as well.
+The settings panel shows the code to load whichever one you picked. For Phaser, if you have numbered frames like `run_01` and `run_02`, they also go into an `atlas_anims.json` file that `this.load.animation` reads, so every animation is ready to `play` without writing `anims.create` yourself.
 
-Numbered frames also show up under Animation preview, where you can watch them play. The frame rate you set there is the one the Phaser animation code uses.
+Numbered frames also show up under Animation preview, where you can watch them play. The frame rate you set there is the one the Phaser animation file uses.
 
 ## Running it
 

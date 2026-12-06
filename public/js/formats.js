@@ -35,7 +35,7 @@ function pageMeta(settings, page, idx, count) {
 
 // --- phaser ---
 
-function phaserFiles(pages, settings) {
+function atlasFiles(pages, settings) {
     const count = pages.length;
     if(settings.format === 'phaser3') {
         const textures = pages.map((page, idx) => ({
@@ -54,10 +54,32 @@ function phaserFiles(pages, settings) {
     });
 }
 
-function phaserAnim(key, seq, fps) {
-    const frames = `this.anims.generateFrameNames(${str(key)}, { prefix: ${str(seq.prefix)}, start: ${seq.start}, end: ${seq.end}, zeroPad: ${seq.pad}${seq.suffix ? `, suffix: ${str(seq.suffix)}` : ''} })`;
+function phaserSequences(pages, settings) {
+    if(settings.format !== 'phaser3' && pages.length > 1) {
+        return [];
+    }
 
-    return `this.anims.create({ key: ${str(animKey(seq, key))}, frames: ${frames}, frameRate: ${fps}, repeat: -1 });`;
+    return findSequences(allNames(pages));
+}
+
+function animsName(settings) {
+    return `${settings.name}_anims.json`;
+}
+
+function animsFile(sequences, settings) {
+    const key = settings.name;
+    const anims = sequences.map((seq) => ({
+        key: animKey(seq, key), type: 'frame', frames: seq.names.map((frame) => ({ key, frame })), frameRate: settings.animFps || 12, repeat: -1,
+    }));
+
+    return { name: animsName(settings), text: json({ anims }, settings) };
+}
+
+function phaserFiles(pages, settings) {
+    const sequences = phaserSequences(pages, settings);
+    const files = atlasFiles(pages, settings);
+
+    return sequences.length ? [...files, animsFile(sequences, settings)] : files;
 }
 
 function phaserCode(pages, settings) {
@@ -72,9 +94,10 @@ function phaserCode(pages, settings) {
         lines.push(...pages.map((page, idx) => `this.load.atlas(${str(count > 1 ? key + idx : key)}, ${str('assets/' + imageName(settings, idx, count))}, ${str('assets/' + numbered(settings, idx, count, 'json'))});`));
     }
 
-    const sequences = findSequences(allNames(pages));
-    if(sequences.length && (settings.format === 'phaser3' || count === 1)) {
-        lines.push('', '// create()', ...sequences.map((seq) => phaserAnim(key, seq, settings.animFps || 12)));
+    const sequences = phaserSequences(pages, settings);
+    if(sequences.length) {
+        lines.push(`this.load.animation(${str(key + '_anims')}, ${str('assets/' + animsName(settings))});`, '',
+            '// create()', `this.add.sprite(400, 300, ${str(key)}).play(${str(animKey(sequences[0], key))});`);
     }
 
     return lines.join('\n');

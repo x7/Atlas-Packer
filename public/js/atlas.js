@@ -3,8 +3,9 @@ import { prepare, frameName, samePixels } from './sprites.js';
 import { blank, blit, stretch, bleed, premultiply } from './pixels.js';
 
 export const IMAGE_TYPES = {
-    png: { label: 'PNG (lossless)', mime: 'image/png' },
-    webp: { label: 'WebP (lossy, smaller)', mime: 'image/webp' },
+    png: { label: 'PNG (lossless)', mime: 'image/png', ext: 'png' },
+    webp: { label: 'WebP (lossy, smaller)', mime: 'image/webp', ext: 'webp', quality: 0.92 },
+    jpg: { label: 'JPEG (no transparency)', mime: 'image/jpeg', ext: 'jpg', quality: 0.92 },
 };
 
 // Phaser reads frame.pivot and uses it as the default origin for anything using that frame
@@ -166,8 +167,12 @@ export function renderPage(page, settings) {
     return out;
 }
 
+export function imageType(settings) {
+    return IMAGE_TYPES[settings.imageType] || IMAGE_TYPES.png;
+}
+
 export function imageName(settings, index, count) {
-    const ext = settings.imageType === 'webp' ? 'webp' : 'png';
+    const ext = imageType(settings).ext;
 
     return count > 1 || settings.format === 'phaser3' ? `${settings.name}${index}.${ext}` : `${settings.name}.${ext}`;
 }

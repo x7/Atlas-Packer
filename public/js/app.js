@@ -1,6 +1,6 @@
 import { HEURISTICS } from './pack.js';
 import { isImage, loadSprite, prepare, frameName, ignoreTest } from './sprites.js';
-import { collect, assemble, packRects, renderPage, imageName, findSequences, spriteSettingsOf, IMAGE_TYPES, PIVOTS } from './atlas.js';
+import { collect, assemble, packRects, renderPage, imageName, imageType, findSequences, spriteSettingsOf, IMAGE_TYPES, PIVOTS } from './atlas.js';
 import { FORMATS, dataFiles, loaderCode, codeTitle } from './formats.js';
 import { zip } from './zip.js';
 import { encodePng, toCanvas } from './pixels.js';
@@ -1088,11 +1088,12 @@ function renderSettings() {
 }
 
 function imageBytes(image) {
-    if (state.settings.imageType !== 'webp') {
+    const type = imageType(state.settings);
+    if(!type.quality) {
         return encodePng(image);
     }
 
-    return new Promise((resolve) => image.canvas.toBlob(resolve, 'image/webp', 0.92)).then((blob) => blob.arrayBuffer()).then((buffer) => new Uint8Array(buffer));
+    return new Promise((resolve) => image.canvas.toBlob(resolve, type.mime, type.quality)).then((blob) => blob.arrayBuffer()).then((buffer) => new Uint8Array(buffer));
 }
 
 function save(blob, name) {
@@ -1155,7 +1156,7 @@ async function downloadZip() {
 async function downloadImage() {
     const pages = state.result.pages;
     const bytes = await imageBytes(state.pageImages[state.page]);
-    save(new Blob([bytes], { type: IMAGE_TYPES[state.settings.imageType].mime }), imageName(state.settings, state.page, pages.length));
+    save(new Blob([bytes], { type: imageType(state.settings).mime }), imageName(state.settings, state.page, pages.length));
 }
 
 function downloadData() {

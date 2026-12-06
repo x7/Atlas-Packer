@@ -29,7 +29,7 @@ Click a sprite and the Selected sprite panel lets you give it its own pivot poin
 
 Reset settings at the bottom of the settings panel puts everything back to the defaults, but keeps the atlas name and linked folder.
 
-PNG output is lossless. Browsers quietly change the colour of half transparent pixels when you draw on a canvas, so the packer reads the images and writes the PNG itself to keep every pixel exactly as it was. WebP is there too if you want smaller files and don't mind a little loss.
+PNG output is lossless. Browsers quietly change the colour of half transparent pixels when you draw on a canvas, so the packer reads the images and writes the PNG itself to keep every pixel exactly as it was. WebP is there too if you want smaller files and don't mind a little loss, and JPEG for backgrounds and other art with no transparency (clear areas come out black).
 
 You can export as a Phaser 3 multiatlas, or as TexturePacker style JSON Hash or JSON Array. There are also exports for other engines:
 

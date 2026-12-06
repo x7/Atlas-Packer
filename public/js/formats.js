@@ -25,6 +25,10 @@ function toHash(entries) {
     return Object.fromEntries(entries.map(({ filename, ...rest }) => [filename, rest]));
 }
 
+function sides(box, size) {
+    return { left: box.x, top: box.y, right: size.w - box.x - box.w, bottom: size.h - box.y - box.h };
+}
+
 function pageMeta(settings, page, idx, count) {
     return { ...APP, image: imageName(settings, idx, count), format: 'RGBA8888', size: { w: page.width, h: page.height }, scale: String(settings.scale) };
 }
@@ -61,11 +65,11 @@ function phaserCode(pages, settings) {
     const count = pages.length;
     const lines = ['// preload()'];
     if(settings.format === 'phaser3') {
-        lines.push(`this.load.multiatlas('${key}', 'assets/${key}.json', 'assets/');`);
+        lines.push(`this.load.multiatlas(${str(key)}, ${str(`assets/${key}.json`)}, 'assets/');`);
     }
 
     if(settings.format !== 'phaser3') {
-        lines.push(...pages.map((page, idx) => `this.load.atlas('${count > 1 ? key + idx : key}', 'assets/${imageName(settings, idx, count)}', 'assets/${numbered(settings, idx, count, 'json')}');`));
+        lines.push(...pages.map((page, idx) => `this.load.atlas(${str(count > 1 ? key + idx : key)}, ${str('assets/' + imageName(settings, idx, count))}, ${str('assets/' + numbered(settings, idx, count, 'json'))});`));
     }
 
     const sequences = findSequences(allNames(pages));
@@ -78,12 +82,25 @@ function phaserCode(pages, settings) {
 
 // --- pixi: json hash plus animations, extra pages linked through related_multi_packs ---
 
+function pixiEntry({ pivot, scale9Borders, ...rest }) {
+    const ret = { ...rest };
+    if(pivot) {
+        ret.anchor = pivot;
+    }
+
+    if(scale9Borders) {
+        ret.borders = sides(scale9Borders, rest.sourceSize);
+    }
+
+    return ret;
+}
+
 function pixiFiles(pages, settings) {
     const count = pages.length;
     const sequences = findSequences(allNames(pages));
 
     return pages.map((page, idx) => {
-        const entries = pageEntries(page, settings).map(({ pivot, ...rest }) => (pivot ? { ...rest, anchor: pivot } : rest));
+        const entries = pageEntries(page, settings).map(pixiEntry);
         const here = new Set(entries.map((entry) => entry.filename));
         const animations = Object.fromEntries(sequences
             .filter((seq) => seq.names.every((name) => here.has(name)))
@@ -103,7 +120,7 @@ function pixiCode(pages, settings) {
     const lines = [
         "import { Assets, Sprite, AnimatedSprite } from 'pixi.js';",
         '',
-        `const sheet = await Assets.load('assets/${numbered(settings, 0, pages.length, 'json')}');`,
+        `const sheet = await Assets.load(${str('assets/' + numbered(settings, 0, pages.length, 'json'))});`,
         `const sprite = new Sprite(sheet.textures[${str(first)}]);`,
     ];
     if(sequences.length) {
@@ -115,6 +132,16 @@ function pixiCode(pages, settings) {
 
 // --- spine / libgdx .atlas text, offsets are measured from the bottom left ---
 
+function spineSplit(entry) {
+    if(!entry.scale9Borders) {
+        return [];
+    }
+
+    const { left, right, top, bottom } = sides(entry.scale9Borders, entry.sourceSize);
+
+    return [`  split: ${left}, ${right}, ${top}, ${bottom}`];
+}
+
 function spineFiles(pages, settings) {
     const count = pages.length;
     const lines = [];
@@ -123,7 +150,7 @@ function spineFiles(pages, settings) {
         for(const entry of pageEntries(page, settings)) {
             const { frame, spriteSourceSize: trim, sourceSize: orig } = entry;
             lines.push(entry.filename, '  rotate: false', `  xy: ${frame.x}, ${frame.y}`, `  size: ${frame.w}, ${frame.h}`,
-                `  orig: ${orig.w}, ${orig.h}`, `  offset: ${trim.x}, ${orig.h - trim.y - trim.h}`, '  index: -1');
+                ...spineSplit(entry), `  orig: ${orig.w}, ${orig.h}`, `  offset: ${trim.x}, ${orig.h - trim.y - trim.h}`, '  index: -1');
         }
     });
 
@@ -191,7 +218,9 @@ function unityLine(entry, page) {
     const px = (pivot.x * orig.w - trim.x) / frame.w;
     const py = ((1 - pivot.y) * orig.h - (orig.h - trim.y - trim.h)) / frame.h;
 
-    return `${unityName(entry.filename)};${frame.x};${page.height - frame.y - frame.h};${frame.w};${frame.h}; ${round(px)};${round(py)}; 0;0;0;0`;
+    const { left, right, top, bottom } = entry.scale9Borders ? sides(entry.scale9Borders, orig) : { left: 0, right: 0, top: 0, bottom: 0 };
+
+    return `${unityName(entry.filename)};${frame.x};${page.height - frame.y - frame.h};${frame.w};${frame.h}; ${round(px)};${round(py)}; ${left};${right};${top};${bottom}`;
 }
 
 function unityFiles(pages, settings) {
@@ -199,6 +228,8 @@ function unityFiles(pages, settings) {
 
     return pages.map((page, idx) => {
         const image = imageName(settings, idx, count);
+        const entries = pageEntries(page, settings);
+        const borders = entries.some((entry) => entry.scale9Borders) ? 'enabled' : 'disabled';
         const head = [
             '#',
             '# Sprite sheet data for Unity.',
@@ -212,11 +243,11 @@ function unityFiles(pages, settings) {
             `:texture=${image}`,
             `:size=${page.width}x${page.height}`,
             ':pivotpoints=enabled',
-            ':borders=disabled',
+            `:borders=${borders}`,
             '',
         ];
 
-        return { name: image.replace(/\.\w+$/, '.tpsheet'), text: [...head, ...pageEntries(page, settings).map((entry) => unityLine(entry, page))].join('\n') + '\n' };
+        return { name: image.replace(/\.\w+$/, '.tpsheet'), text: [...head, ...entries.map((entry) => unityLine(entry, page))].join('\n') + '\n' };
     });
 }
 

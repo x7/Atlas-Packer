@@ -24,7 +24,7 @@ You can also set:
 * ignore patterns like `*_old.png` or `temp/**` for files that shouldn't go in the atlas
 * reduce border artifacts, which gives the clear pixels around each sprite its edge colour so smoothed or scaled sprites don't get dark outlines (nothing visible changes)
 
-Click a sprite and the Selected sprite panel lets you give it its own pivot point or 9-slice borders. The borders go into the JSON as `scale9Borders`, which Phaser's NineSlice reads straight from the atlas, so `this.add.nineslice(x, y, 'atlas', 'ui/panel', 300, 120)` stretches properly without passing the borders yourself.
+Click a sprite and the Selected sprite panel lets you give it its own pivot point or 9-slice borders. The borders go into the JSON as `scale9Borders`, which Phaser's NineSlice reads straight from the atlas, so `this.add.nineslice(x, y, 'atlas', 'ui/panel', 300, 120)` stretches properly without passing the borders yourself. Pixi gets them as `borders`, Spine and libGDX as a `split` line, and Unity as the sprite borders in the .tpsheet.
 
 Reset settings at the bottom of the settings panel puts everything back to the defaults, but keeps the atlas name and linked folder.
 

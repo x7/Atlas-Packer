@@ -80,6 +80,21 @@ export function blit(src, sx, sy, w, h, dst, dx, dy) {
     }
 }
 
+export function turnRegion(src, region, clockwise) {
+    const { x, y, width, height } = region;
+    const out = blank(height, width);
+    for(let row = 0; row < height; row++) {
+        for(let col = 0; col < width; col++) {
+            const from = ((y + row) * src.width + x + col) * 4;
+            const tx = clockwise ? height - 1 - row : row;
+            const ty = clockwise ? col : width - 1 - col;
+            out.data.set(src.data.subarray(from, from + 4), (ty * out.width + tx) * 4);
+        }
+    }
+
+    return out;
+}
+
 export function stretch(src, sx, sy, w, h, dst, dx, dy, dw, dh) {
     for (let row = 0; row < dh; row++) {
         for (let col = 0; col < dw; col++) {

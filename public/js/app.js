@@ -1,6 +1,6 @@
 import { HEURISTICS } from './pack.js';
 import { isImage, loadSprite, prepare, frameName, ignoreTest } from './sprites.js';
-import { collect, assemble, packRects, renderPage, imageName, imageType, findSequences, spriteSettingsOf, IMAGE_TYPES, PIVOTS } from './atlas.js';
+import { collect, assemble, packRects, renderPage, imageName, imageType, findSequences, spriteSettingsOf, canRotate, placedSize, IMAGE_TYPES, PIVOTS } from './atlas.js';
 import { FORMATS, dataFiles, loaderCode, codeTitle } from './formats.js';
 import { zip } from './zip.js';
 import { encodePng, toCanvas } from './pixels.js';
@@ -14,7 +14,7 @@ const WATCH_MS = 1500;
 const DEFAULTS = {
     name: 'atlas', format: 'phaser3', imageType: 'png', quality: 92, prettyJson: false,
     maxWidth: 2048, maxHeight: 2048, pot: false, square: false, fixed: false, multipleOf4: false,
-    heuristic: 'auto', padding: 2, border: 0, extrude: 0,
+    heuristic: 'auto', padding: 2, border: 0, extrude: 0, rotate: false,
     scale: 1, scaleMode: 'smooth', trim: true, threshold: 0, dedupe: true, stripExtension: true, keepFolders: true, pivot: 'none', bleed: false, animFps: 12, halfSize: false, source: '',
     trimMode: 'trim', trimMargin: 0, premultiply: false, ignore: '', spriteSettings: {},
 };
@@ -430,7 +430,7 @@ const framesBySprite = perResult(() => {
 
 const framesByName = perResult(() => {
     const ret = new Map();
-    eachFrame((frame, page) => frame.members.forEach((member) => ret.set(member.name, { page, x: frame.x, y: frame.y, prep: member.prep })));
+    eachFrame((frame, page) => frame.members.forEach((member) => ret.set(member.name, { page, x: frame.x, y: frame.y, rotated: frame.rotated, prep: member.prep })));
 
     return ret;
 });
@@ -590,7 +590,7 @@ function drawOutlines(ctx, page, zoom, area) {
     ctx.lineWidth = 1;
     ctx.fillStyle = 'rgba(70, 150, 255, 0.3)';
     for (const frame of page.frames) {
-        const { width, height } = frame.prep.trim;
+        const { width, height } = placedSize(frame);
         const x = Math.round(frame.x * zoom);
         const y = Math.round(frame.y * zoom);
         const w = Math.round(width * zoom);
@@ -663,7 +663,7 @@ function frameAt(event) {
     const x = (event.clientX - rect.left) / state.zoom;
     const y = (event.clientY - rect.top) / state.zoom;
 
-    return page.frames.find((frame) => x >= frame.x && y >= frame.y && x < frame.x + frame.prep.trim.width && y < frame.y + frame.prep.trim.height) || null;
+    return page.frames.find((frame) => x >= frame.x && y >= frame.y && x < frame.x + placedSize(frame).width && y < frame.y + placedSize(frame).height) || null;
 }
 
 function placeBox(frame) {
@@ -674,10 +674,11 @@ function placeBox(frame) {
         return;
     }
     const scale = state.zoom;
+    const size = placedSize(frame);
     box.style.left = frame.x * scale + 'px';
     box.style.top = frame.y * scale + 'px';
-    box.style.width = frame.prep.trim.width * scale + 'px';
-    box.style.height = frame.prep.trim.height * scale + 'px';
+    box.style.width = size.width * scale + 'px';
+    box.style.height = size.height * scale + 'px';
 }
 
 function describe(frame, id) {
@@ -685,8 +686,9 @@ function describe(frame, id) {
     const { trim, sourceW, sourceH } = member.prep;
     const others = frame.names.filter((name) => name !== member.name);
     const extra = others.length ? `  ·  also ${others.join(', ')}` : '';
+    const turned = frame.rotated ? ' (rotated)' : '';
 
-    return `${member.name}  ·  frame ${frame.x}, ${frame.y}, ${trim.width}×${trim.height}  ·  source ${sourceW}×${sourceH}, offset ${trim.x}, ${trim.y}${extra}`;
+    return `${member.name}  ·  frame ${frame.x}, ${frame.y}, ${trim.width}×${trim.height}${turned}  ·  source ${sourceW}×${sourceH}, offset ${trim.x}, ${trim.y}${extra}`;
 }
 
 function onHover(event) {
@@ -786,7 +788,7 @@ function focusSelected() {
     }
 
     const view = $('#viewport');
-    const { width, height } = frame.prep.trim;
+    const { width, height } = placedSize(frame);
     state.zoom = Math.max(0.05, Math.min(16, (view.clientWidth - 96) / width, (view.clientHeight - 96) / height));
     renderPreview();
 
@@ -895,6 +897,8 @@ const GROUPS = [
         { key: 'padding', label: 'Padding', type: 'number', min: 0, max: 64 },
         { key: 'border', label: 'Border', type: 'number', min: 0, max: 64 },
         { key: 'extrude', label: 'Extrude', type: 'number', min: 0, max: 16 },
+    ], toggles: [
+        ['rotate', 'Allow rotation', 'Turns sprites 90° when that packs tighter. Only for formats whose engine draws rotated frames: Pixi and Spine / libGDX', (settings) => canRotate(settings.format)],
     ], hint: 'Padding is space between sprites, border is space at the page edge. Extrude repeats edge pixels outward to stop seams on tiles.' },
     { title: 'Sprites', fields: [
         { key: 'scale', label: 'Scale', type: 'select', numeric: true, options: [[1, '100%'], [0.75, '75%'], [0.5, '50%'], [0.25, '25%']] },
@@ -965,8 +969,23 @@ function drawAnimFrame(canvas, seq, idx) {
     const { trim } = frame.prep;
     const ctx = canvas.getContext('2d');
     ctx.imageSmoothingEnabled = ratio < 1;
-    ctx.drawImage(state.pageImages[frame.page].canvas, frame.x, frame.y, trim.width, trim.height,
-        left + trim.x * ratio, top + trim.y * ratio, trim.width * ratio, trim.height * ratio);
+    drawFrame(ctx, state.pageImages[frame.page].canvas, frame, left + trim.x * ratio, top + trim.y * ratio, ratio);
+}
+
+function drawFrame(ctx, page, frame, dx, dy, ratio) {
+    const { trim } = frame.prep;
+    const w = trim.width * ratio;
+    const h = trim.height * ratio;
+    if(!frame.rotated) {
+        ctx.drawImage(page, frame.x, frame.y, trim.width, trim.height, dx, dy, w, h);
+        return;
+    }
+
+    ctx.save();
+    ctx.translate(dx + w / 2, dy + h / 2);
+    ctx.rotate(frame.rotated === 'cw' ? -Math.PI / 2 : Math.PI / 2);
+    ctx.drawImage(page, frame.x, frame.y, trim.height, trim.width, -h / 2, -w / 2, h, w);
+    ctx.restore();
 }
 
 function playAnimation() {
@@ -1078,7 +1097,7 @@ function renderSpritePanel() {
 function renderSettings() {
     const groups = GROUPS.map((group) => section(group.title,
         group.fields.filter((field) => !field.when || field.when(state.settings)).map((field) => fieldRow(field.label, CONTROLS[field.type](field))),
-        group.toggles ? h('div', { class: 'toggles' }, group.toggles.map(([key, label, title]) => toggle(key, label, title))) : null,
+        group.toggles ? h('div', { class: 'toggles' }, group.toggles.filter(([, , , when]) => !when || when(state.settings)).map(([key, label, title]) => toggle(key, label, title))) : null,
         group.hint ? h('p', { class: 'hint' }, group.hint) : null));
     const code = h('pre', { class: 'code', id: 'loader-code' });
     const copy = h('button', { class: 'button', onclick: () => copyText(code.textContent, `Copied the ${codeTitle(state.settings).toLowerCase()} to the clipboard`) }, 'Copy');

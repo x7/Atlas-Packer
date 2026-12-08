@@ -81,16 +81,38 @@ function createBin(width, height) {
     return { width, height, free: [{ x: 0, y: 0, width, height }], used: [] };
 }
 
-function findSpot(bin, width, height, heuristic) {
-    let best = null;
-    for (const free of bin.free.filter((rect) => rect.width >= width && rect.height >= height)) {
-        const score = SCORES[heuristic](bin, free, width, height);
-        if (better(score, best && best.score)) {
-            best = { x: free.x, y: free.y, score };
-        }
+function spotsFor(bin, width, height, heuristic, rotated) {
+    return bin.free.filter((rect) => rect.width >= width && rect.height >= height)
+        .map((free) => ({ x: free.x, y: free.y, width, height, rotated, score: SCORES[heuristic](bin, free, width, height) }));
+}
+
+function findSpot(bin, item, heuristic, rotate) {
+    const spots = spotsFor(bin, item.width, item.height, heuristic, false);
+    if(turns(item, rotate)) {
+        spots.push(...spotsFor(bin, item.height, item.width, heuristic, true));
     }
 
-    return best;
+    return spots.reduce((best, spot) => (better(spot.score, best && best.score) ? spot : best), null);
+}
+
+function turns(item, rotate) {
+    return rotate && item.rotatable !== false && item.width !== item.height;
+}
+
+function placedWidth(frame) {
+    return frame.rotated ? frame.item.height : frame.item.width;
+}
+
+function placedHeight(frame) {
+    return frame.rotated ? frame.item.width : frame.item.height;
+}
+
+function fits(item, width, height, rotate) {
+    if(item.width <= width && item.height <= height) {
+        return true;
+    }
+
+    return turns(item, rotate) && item.height <= width && item.width <= height;
 }
 
 function place(bin, rect) {
@@ -98,17 +120,17 @@ function place(bin, rect) {
     bin.free = prune(bin.free.flatMap((free) => splitFree(free, rect)));
 }
 
-function fillBin(items, width, height, heuristic, order) {
+function fillBin(items, width, height, heuristic, order, rotate) {
     const bin = createBin(width, height);
     const frames = [];
     let area = 0;
     for (const item of items.slice().sort(ORDERS[order])) {
-        const spot = findSpot(bin, item.width, item.height, heuristic);
+        const spot = findSpot(bin, item, heuristic, rotate);
         if (!spot) {
             continue;
         }
-        place(bin, { x: spot.x, y: spot.y, width: item.width, height: item.height });
-        frames.push({ item, x: spot.x, y: spot.y });
+        place(bin, { x: spot.x, y: spot.y, width: spot.width, height: spot.height });
+        frames.push({ item, x: spot.x, y: spot.y, rotated: spot.rotated });
         area += item.width * item.height;
     }
 
@@ -116,8 +138,8 @@ function fillBin(items, width, height, heuristic, order) {
 }
 
 function extent(frames) {
-    const width = Math.max(...frames.map((frame) => frame.x + frame.item.width));
-    const height = Math.max(...frames.map((frame) => frame.y + frame.item.height));
+    const width = Math.max(...frames.map((frame) => frame.x + placedWidth(frame)));
+    const height = Math.max(...frames.map((frame) => frame.y + placedHeight(frame)));
 
     return { width, height };
 }
@@ -128,10 +150,10 @@ function strategies(heuristic) {
     return heuristics.flatMap((name) => Object.keys(ORDERS).map((order) => [name, order]));
 }
 
-function bestFill(items, width, height, heuristic) {
+function bestFill(items, width, height, heuristic, rotate) {
     let best = null;
     for (const [name, order] of strategies(heuristic)) {
-        const fill = fillBin(items, width, height, name, order);
+        const fill = fillBin(items, width, height, name, order, rotate);
         if (!best || fill.area > best.area) {
             best = fill;
         }
@@ -198,10 +220,11 @@ function pageSize(frames, options) {
     return { width, height };
 }
 
-function trialSizes(items, maxWidth, maxHeight) {
+function trialSizes(items, maxWidth, maxHeight, rotate) {
     const total = items.reduce((sum, item) => sum + item.width * item.height, 0);
-    const minW = Math.max(...items.map((item) => item.width));
-    const minH = Math.max(...items.map((item) => item.height));
+    const shortSide = (item) => Math.min(item.width, item.height);
+    const minW = Math.max(...items.map((item) => (turns(item, rotate) ? shortSide(item) : item.width)));
+    const minH = Math.max(...items.map((item) => (turns(item, rotate) ? shortSide(item) : item.height)));
     const steps = (min, max) => {
         const ret = new Set([max]);
         for (let size = 16; size < max; size = Math.ceil(size * 1.15)) {
@@ -220,9 +243,9 @@ function trialSizes(items, maxWidth, maxHeight) {
     return sizes.sort((a, b) => longSide(a) - longSide(b) || a.width * a.height - b.width * b.height);
 }
 
-function tightest(items, maxWidth, maxHeight, heuristic) {
-    for (const size of trialSizes(items, maxWidth, maxHeight).slice(0, 60)) {
-        const fill = bestFill(items, size.width, size.height, heuristic);
+function tightest(items, maxWidth, maxHeight, heuristic, rotate) {
+    for (const size of trialSizes(items, maxWidth, maxHeight, rotate).slice(0, 60)) {
+        const fill = bestFill(items, size.width, size.height, heuristic, rotate);
         if (fill.frames.length === items.length) {
             return fill;
         }
@@ -232,11 +255,11 @@ function tightest(items, maxWidth, maxHeight, heuristic) {
 }
 
 export function pack(items, options) {
-    const opts = { maxWidth: 2048, maxHeight: 2048, border: 0, padding: 0, pot: false, square: false, fixed: false, multipleOf4: false, heuristic: 'auto', ...options };
+    const opts = { maxWidth: 2048, maxHeight: 2048, border: 0, padding: 0, pot: false, square: false, fixed: false, multipleOf4: false, heuristic: 'auto', rotate: false, ...options };
     const limit = pageLimit(opts);
     const binWidth = limit.width - opts.border * 2 + opts.padding;
     const binHeight = limit.height - opts.border * 2 + opts.padding;
-    const tooBig = items.filter((item) => item.width > binWidth || item.height > binHeight);
+    const tooBig = items.filter((item) => !fits(item, binWidth, binHeight, opts.rotate));
     if (tooBig.length) {
         const why = limit.width !== opts.maxWidth || limit.height !== opts.maxHeight ? ` (the biggest ${opts.square ? 'square ' : ''}${opts.pot ? 'power of two ' : ''}${opts.multipleOf4 ? 'multiple of 4 ' : ''}page that fits in ${opts.maxWidth}×${opts.maxHeight})` : '';
         throw new Error(`${tooBig.length} sprite(s) are bigger than the ${limit.width}×${limit.height} page${why}`);
@@ -245,7 +268,7 @@ export function pack(items, options) {
     const pages = [];
     let remaining = items.slice();
     while (remaining.length) {
-        const fill = tightest(remaining, binWidth, binHeight, opts.heuristic) || bestFill(remaining, binWidth, binHeight, opts.heuristic);
+        const fill = tightest(remaining, binWidth, binHeight, opts.heuristic, opts.rotate) || bestFill(remaining, binWidth, binHeight, opts.heuristic, opts.rotate);
         const placed = new Set(fill.frames.map((frame) => frame.item));
         const frames = fill.frames.map((frame) => ({ ...frame, x: frame.x + opts.border, y: frame.y + opts.border }));
         pages.push({ ...(opts.fixed ? limit : pageSize(fill.frames, opts)), frames });

@@ -172,7 +172,7 @@ function spineFiles(pages, settings) {
         lines.push(...(idx ? [''] : []), imageName(settings, idx, count), `size: ${page.width}, ${page.height}`, 'format: RGBA8888', 'filter: Linear, Linear', 'repeat: none', ...(settings.premultiply ? ['pma: true'] : []));
         for(const entry of pageEntries(page, settings)) {
             const { frame, spriteSourceSize: trim, sourceSize: orig } = entry;
-            lines.push(entry.filename, '  rotate: false', `  xy: ${frame.x}, ${frame.y}`, `  size: ${frame.w}, ${frame.h}`,
+            lines.push(entry.filename, `  rotate: ${entry.rotated}`, `  xy: ${frame.x}, ${frame.y}`, `  size: ${frame.w}, ${frame.h}`,
                 ...spineSplit(entry), `  orig: ${orig.w}, ${orig.h}`, `  offset: ${trim.x}, ${orig.h - trim.y - trim.h}`, '  index: -1');
         }
     });

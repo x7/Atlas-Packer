@@ -1,6 +1,6 @@
 import { pack } from './pack.js';
 import { prepare, frameName, samePixels } from './sprites.js';
-import { blank, blit, stretch, bleed, premultiply } from './pixels.js';
+import { blank, blit, stretch, bleed, premultiply, turnRegion } from './pixels.js';
 
 export const IMAGE_TYPES = {
     png: { label: 'PNG (lossless)', mime: 'image/png', ext: 'png' },
@@ -28,6 +28,20 @@ export function sliceOf(per) {
     return slice && (slice.left || slice.top || slice.right || slice.bottom) ? slice : null;
 }
 
+const TURNS = { pixi: 'cw', spine: 'ccw' };
+
+export const canRotate = (format) => Boolean(TURNS[format]);
+
+export function rotation(settings) {
+    return settings.rotate ? TURNS[settings.format] || null : null;
+}
+
+export function placedSize(frame) {
+    const { width, height } = frame.prep.trim;
+
+    return frame.rotated ? { width: height, height: width } : { width, height };
+}
+
 export const APP = { app: 'Atlas Packer', version: '1.0.0', url: 'https://github.com/x7/Atlas-Packer' };
 
 // one item per unique sprite, sized with padding and extrude so the packer only sees rectangles
@@ -51,7 +65,7 @@ export function collect(sprites, settings) {
         }
 
         items.set(key, {
-            members: [member], prep, sprite,
+            members: [member], prep, sprite, rotatable: !sliced,
             width: prep.trim.width + extrude * 2 + settings.padding,
             height: prep.trim.height + extrude * 2 + settings.padding,
         });
@@ -62,26 +76,27 @@ export function collect(sprites, settings) {
 
 // plain data in and out so it can run in a worker: [{ width, height, frames: [{ index, x, y }] }]
 export function packRects(rects, settings) {
-    const indexed = rects.map((rect, index) => ({ width: rect.width, height: rect.height, index }));
+    const indexed = rects.map((rect, index) => ({ width: rect.width, height: rect.height, rotatable: rect.rotatable, index }));
 
-    return pack(indexed, settings).map((page) => ({
+    return pack(indexed, { ...settings, rotate: Boolean(rotation(settings)) }).map((page) => ({
         width: page.width,
         height: page.height,
-        frames: page.frames.map(({ item, x, y }) => ({ index: item.index, x, y })),
+        frames: page.frames.map(({ item, x, y, rotated }) => ({ index: item.index, x, y, rotated: Boolean(rotated) })),
     }));
 }
 
 export function assemble(sprites, items, packed, settings) {
     const extrude = settings.extrude;
+    const turn = rotation(settings);
     const pages = packed.map((page) => ({
         width: page.width,
         height: page.height,
-        frames: page.frames.map(({ index, x, y }) => {
+        frames: page.frames.map(({ index, x, y, rotated }) => {
             const item = items[index];
 
             return {
                 members: item.members, names: item.members.map((member) => member.name), ids: item.members.map((member) => member.id),
-                prep: item.prep, sprite: item.sprite, x: x + extrude, y: y + extrude,
+                prep: item.prep, sprite: item.sprite, x: x + extrude, y: y + extrude, rotated: rotated && turn ? turn : false,
             };
         }),
     }));
@@ -112,8 +127,8 @@ function stats(sprites, pages) {
     };
 }
 
-function extrudeEdges(page, frame, extrude) {
-    const { image, trim } = frame.prep;
+function extrudeEdges(page, frame, art, extrude) {
+    const { image, trim } = art;
     const { x, y } = frame;
     const w = trim.width;
     const h = trim.height;
@@ -137,7 +152,7 @@ function extrudeEdges(page, frame, extrude) {
 const BLEED_LAYERS = 16;
 
 function bleedArea(page, frame, settings) {
-    const { width, height } = frame.prep.trim;
+    const { width, height } = placedSize(frame);
     const grow = settings.extrude + Math.floor(settings.padding / 2);
     const x = Math.max(0, frame.x - grow);
     const y = Math.max(0, frame.y - grow);
@@ -145,14 +160,23 @@ function bleedArea(page, frame, settings) {
     return { x, y, w: Math.min(page.width, frame.x + width + grow) - x, h: Math.min(page.height, frame.y + height + grow) - y };
 }
 
+function pixelsOf(frame) {
+    const { image, trim } = frame.prep;
+    if(!frame.rotated) {
+        return { image, trim };
+    }
+
+    return { image: turnRegion(image, trim, frame.rotated === 'cw'), trim: { x: 0, y: 0, width: trim.height, height: trim.width } };
+}
+
 export function renderPage(page, settings) {
     const out = blank(page.width, page.height);
     for (const frame of page.frames) {
-        const { image, trim } = frame.prep;
+        const art = pixelsOf(frame);
         if (settings.extrude > 0) {
-            extrudeEdges(out, frame, settings.extrude);
+            extrudeEdges(out, frame, art, settings.extrude);
         }
-        blit(image, trim.x, trim.y, trim.width, trim.height, out, frame.x, frame.y);
+        blit(art.image, art.trim.x, art.trim.y, art.trim.width, art.trim.height, out, frame.x, frame.y);
     }
 
     // after every sprite is down, so a sprite's colour never spills into its neighbour
@@ -189,7 +213,7 @@ function frameEntry(frame, member, settings) {
     const ret = {
         filename: member.name,
         frame: { x: frame.x, y: frame.y, w: trim.width, h: trim.height },
-        rotated: false,
+        rotated: Boolean(frame.rotated),
         trimmed: !crop && (trim.width !== sourceW || trim.height !== sourceH),
         spriteSourceSize: crop ? { x: 0, y: 0, w: trim.width, h: trim.height } : { x: trim.x, y: trim.y, w: trim.width, h: trim.height },
         sourceSize: crop ? { w: trim.width, h: trim.height } : { w: sourceW, h: sourceH },

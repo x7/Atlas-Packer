@@ -261,7 +261,7 @@ function packInWorker(rects, settings) {
     }
 
     const id = ++packId;
-    const plain = rects.map(({ width, height }) => ({ width, height }));
+    const plain = rects.map(({ width, height, rotatable }) => ({ width, height, rotatable }));
     packer.postMessage({ id, rects: plain, settings });
 
     return new Promise((resolve) => waiting.set(id, { resolve, rects: plain, settings }));

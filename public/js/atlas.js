@@ -57,6 +57,7 @@ export function collect(sprites, settings) {
         const twin = items.get(key);
         if(twin && samePixels(twin.prep, prep)) {
             twin.members.push(member);
+            twin.rotatable = twin.rotatable && !sliced;
             continue;
         }
 

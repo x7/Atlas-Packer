@@ -284,7 +284,7 @@ function unityCode(pages, settings) {
 // --- css: trimmed space goes into margins so the element keeps the original size ---
 
 function cssSafe(text) {
-    return text.replace(/[^\w-]+/g, '-');
+    return text.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-');
 }
 
 function cssClass(settings, name) {

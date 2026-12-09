@@ -1,6 +1,6 @@
 import { HEURISTICS } from './pack.js';
 import { isImage, loadSprite, prepare, frameName, ignoreTest } from './sprites.js';
-import { collect, assemble, packRects, renderPage, imageName, imageType, findSequences, spriteSettingsOf, canRotate, placedSize, IMAGE_TYPES, PIVOTS } from './atlas.js';
+import { collect, assemble, packRects, renderPage, imageName, imageType, findSequences, sequenceName, spriteSettingsOf, canRotate, placedSize, IMAGE_TYPES, PIVOTS } from './atlas.js';
 import { FORMATS, dataFiles, loaderCode, codeTitle } from './formats.js';
 import { zip } from './zip.js';
 import { encodePng, toCanvas } from './pixels.js';
@@ -945,7 +945,7 @@ function seqKey(seq) {
 }
 
 function seqLabel(seq) {
-    return `${seq.prefix.replace(/[_\-/. ]+$/, '') || 'frames'}${seq.suffix} (${seq.count})`;
+    return `${sequenceName(seq) || 'frames'}${seq.suffix} (${seq.count})`;
 }
 
 function drawAnimFrame(canvas, seq, idx) {

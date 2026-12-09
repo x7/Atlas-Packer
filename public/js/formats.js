@@ -1,4 +1,4 @@
-import { APP, imageName, pageEntries, findSequences } from './atlas.js';
+import { APP, imageName, pageEntries, findSequences, sequenceName } from './atlas.js';
 
 function json(value, settings) {
     return JSON.stringify(value, null, settings.prettyJson ? 2 : 0);
@@ -13,7 +13,7 @@ function allNames(pages) {
 }
 
 function animKey(seq, fallback) {
-    return seq.prefix.replace(/[_\-/. ]+$/, '') || fallback;
+    return sequenceName(seq) || fallback;
 }
 
 // sprite names end up inside string literals, so a name like bob's_01 can't break the code

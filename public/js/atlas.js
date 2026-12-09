@@ -238,10 +238,14 @@ export function pageEntries(page, settings) {
         .sort((a, b) => a.filename.localeCompare(b.filename, undefined, { numeric: true }));
 }
 
+export function sequenceName(seq) {
+    return seq.prefix.replace(/[_\-/. ([]+$/, '');
+}
+
 export function findSequences(names) {
     const groups = new Map();
     for (const name of names) {
-        const match = name.match(/^(.*?)(\d+)(\.\w+)?$/);
+        const match = name.match(/^(.*?)(\d+)[)\]]?(\.\w+)?$/);
         if (!match) {
             continue;
         }

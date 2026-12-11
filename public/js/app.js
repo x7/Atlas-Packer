@@ -1311,7 +1311,7 @@ async function newProject() {
     state.unreadable = new Set();
     state.selected = null;
     state.fitted = false;
-    state.settings = { ...state.settings, source: '' };
+    state.settings = { ...state.settings, source: '', spriteSettings: {} };
     store.set(SETTINGS_KEY, state.settings);
     store.set(LAST_KEY, {});
     renderSettings();
